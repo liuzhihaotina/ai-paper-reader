@@ -1,0 +1,144 @@
+/** 所有 Prompt 集中在这里：三档理解（词 / 段 / 论文）各一套。 */
+
+import { chunksToContext } from "./chunker.js";
+import { truncate } from "./text.js";
+
+export const ANSWER_LANG = "中文";
+
+const READER_ROLE = "你是严谨的学术论文阅读助手，服务对象是中文读者。只依据给出的论文内容回答；不确定时明确说不确定，不要编造。";
+
+function paperHeader(paper = {}) {
+  const lines = [];
+  if (paper.title) lines.push(`论文标题：${paper.title}`);
+  if (paper.outline?.length) lines.push(`章节结构：${paper.outline.join(" / ")}`);
+  if (paper.abstract) lines.push(`摘要：${truncate(paper.abstract, 1600)}`);
+  return lines.join("\n");
+}
+
+export function wordMessages({ word, sentence, paragraph, section, page, paper, prevParagraph, nextParagraph }) {
+  const system = `${READER_ROLE}
+你现在做"语境词典"：解释用户在论文里选中的单词或短语在此处的确切含义，而不是普通词典释义。
+输出 Markdown，固定包含：
+1. **文中义**：一句话给出在此处的准确中文含义；
+2. **词性与读音**：词性 + IPA（不确定就省略读音）；
+3. **为什么是这个意思**：结合本句、本节说明，指出是术语、缩写还是一词多义；
+4. **搭配/易混**：最多两条；
+5. **例句**：用论文语境造一句中文解释性例句（不要伪造原文引用）。
+不要输出与任务无关的开场白。`;
+
+  const context = [
+    paperHeader(paper),
+    `位置：第 ${page || "?"} 页${section ? ` · ${section}` : ""}`,
+    prevParagraph ? `上一段：${truncate(prevParagraph, 500)}` : "",
+    paragraph ? `所在段落：${truncate(paragraph, 1200)}` : "",
+    nextParagraph ? `下一段：${truncate(nextParagraph, 500)}` : "",
+    sentence ? `所在句子：${sentence}` : ""
+  ].filter(Boolean).join("\n\n");
+
+  return [
+    { role: "system", content: system },
+    { role: "user", content: `${context}\n\n选中的词：**${word}**` }
+  ];
+}
+
+const SELECTION_TASKS = {
+  translate: "把这段原文翻译成准确、通顺的中文。公式、变量名、引用编号保持原样，不要解释。",
+  explain: "用中文解释这段在说什么。先给一句话结论，再拆解关键概念、假设和逻辑关系。术语保留英文原词。",
+  simplify: "把这段改写成中文大白话，面向刚进入这个领域的研究生。允许打比方，但不要牺牲准确性。",
+  formula: "解释这段里的公式或符号：每个符号的含义、量纲/取值、这一项在方法里起什么作用、为什么这样设计。",
+  critique: "以审稿人视角分析这段：它想证明什么、证据是否充分、可能的替代解释或局限是什么。"
+};
+
+export function selectionMessages({ action = "explain", text, paper, page, section, paragraph }) {
+  const task = SELECTION_TASKS[action] || SELECTION_TASKS.explain;
+  const system = `${READER_ROLE}
+${task}
+输出 Markdown，简洁分段，不要复述整段原文。`;
+  const context = [paperHeader(paper), `位置：第 ${page || "?"} 页${section ? ` · ${section}` : ""}`]
+    .filter(Boolean).join("\n");
+  const around = paragraph && paragraph !== text ? `\n\n所在段落（供理解上下文）：${truncate(paragraph, 1600)}` : "";
+  return [
+    { role: "system", content: system },
+    { role: "user", content: `${context}\n\n选中的内容：\n"""\n${truncate(text, 4000)}\n"""${around}` }
+  ];
+}
+
+export function qaMessages({ question, paper, chunks = [], history = [] }) {
+  const system = `${READER_ROLE}
+回答规则：
+- 优先使用"检索到的原文片段"，必要时引用摘要和章节结构；
+- 每个关键结论后标注来源页码，格式如 [p.7]；
+- 如果片段不足以回答，直接说明缺什么证据，并指出应看哪一节；
+- 用中文回答，术语首次出现时保留英文。`;
+  const excerpts = chunks.length
+    ? `检索到的原文片段：\n${chunksToContext(chunks)}`
+    : "（本次没有检索到原文片段，只能依据摘要和章节结构回答，请明确说明这一点。）";
+  const messages = [{ role: "system", content: system }];
+  for (const turn of history.slice(-6)) {
+    if (!turn?.question || !turn?.answer) continue;
+    messages.push({ role: "user", content: turn.question });
+    messages.push({ role: "assistant", content: turn.answer });
+  }
+  messages.push({
+    role: "user",
+    content: `${paperHeader(paper)}\n\n${excerpts}\n\n问题：${question}`
+  });
+  return messages;
+}
+
+export const OVERVIEW_TASKS = {
+  summary: { label: "全文摘要", query: "abstract introduction contribution summary conclusion", ask: "用 300-500 字中文总结这篇论文：问题、方法、主要结果、意义。分小节输出。" },
+  method: { label: "方法拆解", query: "method approach architecture training objective", ask: "拆解这篇论文的方法：整体框架、关键模块、训练目标、实现细节。用有序列表，标注页码。" },
+  novelty: { label: "创新点", query: "novel contribution we propose unlike prior work", ask: "提炼这篇论文相对已有工作的创新点，逐条说明'新在哪、为什么有效'，并区分作者声称与证据支持。" },
+  limitations: { label: "局限与疑点", query: "limitation failure case assumption future work", ask: "分析这篇论文的局限、未验证的假设和潜在失败模式。给出可追问的审稿问题。" }
+};
+
+export function overviewMessages({ task = "summary", paper, chunks = [] }) {
+  const spec = OVERVIEW_TASKS[task] || OVERVIEW_TASKS.summary;
+  const system = `${READER_ROLE}
+${spec.ask}
+输出 Markdown；引用页码格式 [p.N]；不要泛泛而谈，尽量给出论文中的具体证据。`;
+  return [
+    { role: "system", content: system },
+    {
+      role: "user",
+      content: `${paperHeader(paper)}\n\n相关原文片段：\n${chunks.length ? chunksToContext(chunks) : truncate(paper.fullText || "", 6000)}`
+    }
+  ];
+}
+
+export function translateMessages({ paragraphs, targetLang = "简体中文", paperTitle = "", section = "" }) {
+  const system = `你是学术论文翻译器，把英文论文翻译成${targetLang}。
+要求：
+- 忠实、术语准确；首次出现的术语用"中文（English）"；
+- 保留公式、变量名、引用编号、Markdown 结构；
+- 不添加解释，不省略句子；
+- 严格按输入的编号输出，格式为 "[[n]] 译文"，不要输出编号以外的内容。`;
+  const body = paragraphs.map((text, index) => `[[${index + 1}]] ${text}`).join("\n\n");
+  return [
+    { role: "system", content: system },
+    { role: "user", content: `论文：${paperTitle}\n章节：${section}\n\n${body}` }
+  ];
+}
+
+export function queryKeywordsMessages({ question }) {
+  return [
+    {
+      role: "system",
+      content: "把用户的中文问题改写成用于检索英文论文的英文关键词。只输出一行关键词，用空格分隔，不要解释、不要标点。"
+    },
+    { role: "user", content: question }
+  ];
+}
+
+/** 解析 "[[1]] ..." 批量译文；缺号返回 null，交由调用方降级为逐段翻译。 */
+export function parseNumberedTranslations(text, count) {
+  const output = new Array(count).fill("");
+  const pattern = /\[\[(\d+)\]\]\s*([\s\S]*?)(?=\n?\[\[\d+\]\]|$)/g;
+  let match;
+  while ((match = pattern.exec(String(text || "")))) {
+    const index = Number(match[1]) - 1;
+    if (index >= 0 && index < count) output[index] = match[2].trim();
+  }
+  return output.every(Boolean) ? output : null;
+}

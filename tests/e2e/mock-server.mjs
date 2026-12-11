@@ -1,0 +1,97 @@
+/** 本地假模型服务：OpenAI 兼容 SSE，按 system prompt 返回不同内容，便于端到端断言。 */
+
+import http from "node:http";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+const fixture = path.resolve(import.meta.dirname, "../fixtures/sample-paper.pdf");
+
+export function startMockServer() {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, cors());
+      res.end();
+      return;
+    }
+    let raw = "";
+    req.on("data", (chunk) => { raw += chunk; });
+    req.on("end", () => {
+      let body = {};
+      try { body = JSON.parse(raw || "{}"); } catch { /* ignore */ }
+      requests.push({ url: req.url, body });
+      if (req.url === "/paper.pdf") {
+        res.writeHead(200, { ...cors(), "Content-Type": "application/pdf" });
+        res.end(readFileSync(fixture));
+        return;
+      }
+      if (!req.url.includes("/chat/completions")) {
+        res.writeHead(404, cors());
+        res.end("not found");
+        return;
+      }
+      const content = answerFor(body);
+      if (body.stream === false) {
+        res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content } }] }));
+        return;
+      }
+      res.writeHead(200, {
+        ...cors(),
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache"
+      });
+      const pieces = content.match(/[\s\S]{1,12}/g) || [content];
+      let i = 0;
+      const timer = setInterval(() => {
+        if (i >= pieces.length) {
+          clearInterval(timer);
+          res.write("data: [DONE]\n\n");
+          res.end();
+          return;
+        }
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: pieces[i] } }] })}\n\n`);
+        i += 1;
+      }, 3);
+      res.on("close", () => clearInterval(timer));
+    });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        requests,
+        close: () => new Promise((done) => server.close(done))
+      });
+    });
+  });
+}
+
+function answerFor(body) {
+  const messages = body.messages || [];
+  const system = messages.find((message) => message.role === "system")?.content || "";
+  const user = [...messages].reverse().find((message) => message.role === "user")?.content || "";
+  if (system.includes("学术论文翻译器")) {
+    const count = (user.match(/\[\[(\d+)\]\]/g) || []).length || 1;
+    return Array.from({ length: count }, (_, index) => `[[${index + 1}]] 这是第 ${index + 1} 段的中文译文，保留 attention 等术语。`).join("\n");
+  }
+  if (system.includes("英文关键词")) return "attention mechanism transformer";
+  if (system.includes("语境词典")) {
+    return "**文中义**：注意力机制。\n\n**词性与读音**：名词 /əˈtenʃən/。\n\n**为什么是这个意思**：本句在讲 Transformer 的核心计算，attention 指用 query/key 计算权重。";
+  }
+  if (system.includes("论文阅读助手")) {
+    return "这篇论文的核心是注意力机制：它去掉循环结构，用 query 与 key 的点积计算权重 [p.1]。";
+  }
+  if (user.includes("只回复 ok")) return "ok";
+  return "这是来自假模型的回答。";
+}
+
+function cors() {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "*",
+    "Access-Control-Allow-Methods": "POST, OPTIONS"
+  };
+}

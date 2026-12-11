@@ -1,0 +1,908 @@
+/** 应用装配：PDF 阅读器 + 侧栏三档理解 + 设置。 */
+
+import { AiClient } from "./ai-client.js";
+import { PdfViewer } from "./pdf-viewer.js";
+import { buildRetriever, retrieve } from "./rag.js";
+import { translateBlocks } from "./translate.js";
+import { OVERVIEW_TASKS, overviewMessages, qaMessages, selectionMessages, wordMessages } from "../core/context.js";
+import { buildIndex, searchIndex } from "../core/bm25.js";
+import { bilingualMarkdown, translationFilename } from "../core/export.js";
+import { researchParagraphs } from "../core/paragraphs.js";
+import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, normalizeSettings, withPreset } from "../core/settings.js";
+import { presetById } from "../core/provider.js";
+import { normalizePdfUrl } from "../core/url.js";
+import { addVocab, deleteDoc, getDoc, listDocs, putDoc } from "../core/db.js";
+
+const $ = (id) => document.getElementById(id);
+const md = window.markdownit({ html: false, linkify: true, breaks: true });
+
+const state = {
+  settings: normalizeSettings(DEFAULT_SETTINGS),
+  client: new AiClient(),
+  viewer: null,
+  model: null,
+  docId: "",
+  docTitle: "",
+  retriever: null,
+  ctx: null,
+  lastUnderstand: "",
+  qaHistory: [],
+  qaBusy: false,
+  translating: false,
+  cancelTrans: false,
+  transBlocks: [],
+  streams: new WeakMap()
+};
+
+/* ---------------- 基础 UI ---------------- */
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+let toastTimer = null;
+function toast(message, ms = 2200) {
+  const node = $("toast");
+  node.textContent = message;
+  node.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { node.hidden = true; }, ms);
+}
+
+function activateTab(name) {
+  document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.tab === name));
+  document.querySelectorAll(".panel").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === name));
+  if (name === "settings") fillSettings();
+}
+
+function setStatus(node, text, isError = false) {
+  node.textContent = text;
+  node.classList.toggle("err", isError);
+}
+
+function paperMeta() {
+  return {
+    title: state.model?.title || state.docTitle,
+    abstract: state.model?.abstract || "",
+    outline: (state.model?.sections || []).map((section) => section.title).slice(0, 14)
+  };
+}
+
+/* ---------------- 流式渲染 ---------------- */
+
+async function streamInto(container, messages, { onFinish } = {}) {
+  const previous = state.streams.get(container);
+  previous?.abort();
+  const controller = new AbortController();
+  state.streams.set(container, controller);
+
+  container.classList.add("streaming");
+  container.textContent = "";
+  let buffer = "";
+  let scheduled = false;
+  const paint = () => {
+    scheduled = false;
+    container.innerHTML = md.render(buffer);
+  };
+
+  try {
+    const text = await state.client.chat({
+      messages,
+      signal: controller.signal,
+      onDelta: (delta) => {
+        buffer += delta;
+        if (!scheduled) {
+          scheduled = true;
+          requestAnimationFrame(paint);
+        }
+      }
+    });
+    buffer = text || buffer;
+    paint();
+    if (!buffer.trim()) {
+      container.innerHTML = `<p class="muted">模型没有返回内容。请检查模型名与 Base URL。</p>`;
+      return "";
+    }
+    onFinish?.(buffer);
+    return buffer;
+  } catch (error) {
+    if (error?.name === "AbortError") return buffer;
+    container.innerHTML = `<p class="answer-error">${escapeHtml(error.message || "请求失败")}</p>`;
+    return "";
+  } finally {
+    container.classList.remove("streaming");
+    if (state.streams.get(container) === controller) state.streams.delete(container);
+  }
+}
+
+/* ---------------- 设置 ---------------- */
+
+async function loadSettings() {
+  const stored = await chrome.storage.local.get("settings");
+  state.settings = normalizeSettings({ ...DEFAULT_SETTINGS, ...(stored.settings || {}) });
+  fillSettings();
+}
+
+function fillSettings() {
+  const settings = state.settings;
+  const preset = $("presetSelect");
+  if (!preset.options.length) {
+    for (const option of PRESET_OPTIONS) {
+      const node = document.createElement("option");
+      node.value = option.id;
+      node.textContent = option.label;
+      preset.append(node);
+    }
+  }
+  preset.value = settings.presetId || "openai";
+  $("kindSelect").value = settings.kind;
+  $("baseUrlInput").value = settings.baseUrl;
+  $("apiKeyInput").value = settings.apiKey;
+  $("modelInput").value = settings.model;
+  $("temperatureInput").value = String(settings.temperature);
+  $("targetLangSelect").value = settings.targetLang;
+  $("embedEnabled").checked = settings.embedEnabled;
+  $("embedModeSelect").value = settings.embedMode;
+  $("embedBaseUrlInput").value = settings.embedBaseUrl;
+  $("embedApiKeyInput").value = settings.embedApiKey;
+  $("embedModelInput").value = settings.embedModel;
+}
+
+async function saveSettings() {
+  const settings = normalizeSettings({
+    ...state.settings,
+    presetId: $("presetSelect").value,
+    kind: $("kindSelect").value,
+    baseUrl: $("baseUrlInput").value,
+    apiKey: $("apiKeyInput").value,
+    model: $("modelInput").value,
+    temperature: Number($("temperatureInput").value),
+    targetLang: $("targetLangSelect").value,
+    embedEnabled: $("embedEnabled").checked,
+    embedMode: $("embedModeSelect").value,
+    embedBaseUrl: $("embedBaseUrlInput").value,
+    embedApiKey: $("embedApiKeyInput").value,
+    embedModel: $("embedModelInput").value
+  });
+  state.settings = settings;
+  await chrome.storage.local.set({ settings });
+  setStatus($("settingsStatus"), "已保存");
+  return settings;
+}
+
+function requireModel() {
+  if (isChatReady(state.settings)) return true;
+  activateTab("settings");
+  setStatus($("settingsStatus"), "先在设置里填写 Base URL、API Key 和模型名。", true);
+  toast("还没有配置模型");
+  return false;
+}
+
+async function bindSettings() {
+  $("presetSelect").addEventListener("change", (event) => {
+    const preset = presetById(event.target.value);
+    $("kindSelect").value = preset.kind;
+    $("baseUrlInput").value = preset.baseUrl;
+    if (!$("modelInput").value || !$("modelInput").value.includes(":")) $("modelInput").value = preset.model;
+  });
+
+  $("settingsForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await saveSettings();
+    toast("设置已保存");
+  });
+
+  $("embedPreset").addEventListener("click", () => {
+    $("embedEnabled").checked = true;
+    $("embedModeSelect").value = "ark-multimodal";
+    $("embedBaseUrlInput").value = "https://ark.cn-beijing.volces.com/api/v3";
+    $("embedModelInput").value = "doubao-embedding-vision-251215";
+    toast("已填入 Ark 配置，还需要粘贴 API Key");
+  });
+
+  $("testConnection").addEventListener("click", async () => {
+    const status = $("settingsStatus");
+    setStatus(status, "测试中…");
+    await saveSettings();
+    if (!isChatReady(state.settings)) return setStatus(status, "配置不完整", true);
+    const started = performance.now();
+    try {
+      const answer = await state.client.ask([{ role: "user", content: "只回复 ok，两个字母。" }], { maxTokens: 8, temperature: 0 });
+      setStatus(status, `连接正常（${Math.round(performance.now() - started)} ms）：${String(answer).trim().slice(0, 40)}`);
+    } catch (error) {
+      setStatus(status, `连接失败：${error.message}`, true);
+    }
+  });
+}
+
+/* ---------------- 打开论文 ---------------- */
+
+function showDocument(on) {
+  $("emptyState").hidden = on;
+  $("pages").hidden = !on;
+  $("pageNav").hidden = !on;
+  $("zoomBox").hidden = !on;
+}
+
+async function openFile(file) {
+  if (!file) return;
+  if (file.size > 80 * 1024 * 1024) {
+    toast("PDF 超过 80MB，暂不支持");
+    return;
+  }
+  const bytes = await file.arrayBuffer();
+  await openBytes(bytes, { fileName: file.name });
+}
+
+async function openBytes(bytes, { docId = "", fileName = "", persist = true } = {}) {
+  state.docId = docId || crypto.randomUUID();
+  state.docTitle = fileName || "未命名论文";
+  $("docTitle").textContent = "解析中…";
+  showDocument(true);
+  $("pages").innerHTML = "";
+  try {
+    const model = await state.viewer.open(bytes, { fileName });
+    if (!model) return;
+    state.model = model;
+    state.docTitle = model.title || fileName;
+    $("docTitle").textContent = state.docTitle;
+    $("docTitle").title = state.docTitle;
+    state.retriever = buildRetriever(model);
+    $("pageIndicator").textContent = `1 / ${model.pages.length}`;
+    resetPanels();
+    if (persist) {
+      try {
+        await putDoc({
+          id: state.docId,
+          title: state.docTitle,
+          fileName,
+          pageCount: model.pages.length,
+          createdAt: Date.now(),
+          bytes
+        });
+        await refreshRecent();
+      } catch (error) {
+        console.warn("保存论文失败", error);
+        toast("原文未能存入本地库（空间不足？），本次仍可阅读");
+      }
+    }
+    if (!isChatReady(state.settings)) {
+      toast("已打开论文。要使用 AI 功能，先在「设置」里配置模型。", 3600);
+    }
+  } catch (error) {
+    console.error(error);
+    showDocument(false);
+    $("docTitle").textContent = "未打开论文";
+    toast(`打开失败：${error.message}`);
+  }
+}
+
+function resetPanels() {
+  $("ctxCard").hidden = true;
+  $("ctxEmpty").hidden = false;
+  $("understandAnswer").textContent = "";
+  $("followupForm").hidden = true;
+  state.ctx = null;
+  state.lastUnderstand = "";
+  state.qaHistory = [];
+  $("qaMessages").innerHTML = `<div class="empty-hint small"><p>围绕整篇论文提问。开启「检索原文」时，会先找出相关段落，再带页码引用回答。</p></div>`;
+  $("qaCitations").hidden = true;
+  $("qaCitations").innerHTML = "";
+  $("fullOutput").textContent = "";
+  $("transList").innerHTML = "";
+  $("exportRow").hidden = true;
+  $("transProgress").hidden = true;
+  state.transBlocks = [];
+}
+
+async function refreshRecent() {
+  const docs = await listDocs().catch(() => []);
+  const box = $("recentBox");
+  const list = $("recentList");
+  list.innerHTML = "";
+  if (!docs.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  for (const doc of docs.slice(0, 6)) {
+    const row = document.createElement("div");
+    row.className = "recent-item";
+    row.innerHTML = `<span class="r-title">${escapeHtml(doc.title || doc.fileName || "未命名")}</span>
+      <span class="muted small">${doc.pageCount || "?"} 页</span>
+      <button class="r-del" title="删除">✕</button>`;
+    row.addEventListener("click", (event) => {
+      if (event.target.closest(".r-del")) return;
+      loadRecent(doc.id);
+    });
+    row.querySelector(".r-del").addEventListener("click", async (event) => {
+      event.stopPropagation();
+      await deleteDoc(doc.id);
+      refreshRecent();
+    });
+    list.append(row);
+  }
+}
+
+async function loadRecent(id) {
+  const doc = await getDoc(id);
+  if (!doc?.bytes) {
+    toast("这份论文的原文缓存已丢失，请重新打开文件");
+    return;
+  }
+  await openBytes(doc.bytes, { docId: id, fileName: doc.fileName || `${doc.title}.pdf`, persist: false });
+}
+
+async function openUrl(raw) {
+  let url;
+  try {
+    url = normalizePdfUrl(raw);
+  } catch {
+    toast("链接格式不对");
+    return;
+  }
+  toast("正在下载 PDF…", 4000);
+  $("docTitle").textContent = "下载中…";
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    const head = new TextDecoder().decode(new Uint8Array(bytes.slice(0, 5)));
+    if (!head.startsWith("%PDF")) throw new Error("返回内容不是 PDF（可能需要登录或该站禁止抓取）");
+    const fileName = decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).pop() || "paper.pdf");
+    await openBytes(bytes, { fileName: fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf` });
+  } catch (error) {
+    $("docTitle").textContent = "未打开论文";
+    toast(`下载失败：${error.message}`, 4200);
+  }
+}
+
+
+/* ---------------- 理解：词 / 选区 ---------------- */
+
+function showContextCard({ kind, title, page, section, sentence }) {
+  $("ctxCard").hidden = false;
+  $("ctxEmpty").hidden = true;
+  $("ctxKind").textContent = kind === "word" ? "词" : "选区";
+  $("ctxLoc").textContent = `第 ${page} 页${section ? ` · ${section}` : ""}`;
+  $("ctxTitle").textContent = title;
+  $("ctxSentence").textContent = sentence || "";
+  $("ctxSentence").hidden = !sentence;
+}
+
+function setChips(items) {
+  const box = $("ctxActions");
+  box.innerHTML = "";
+  for (const item of items) {
+    const button = document.createElement("button");
+    button.className = "chip";
+    button.type = "button";
+    button.textContent = item.label;
+    button.dataset.action = item.action || "";
+    button.addEventListener("click", item.onClick);
+    box.append(button);
+  }
+}
+
+function runWord(payload) {
+  state.ctx = { kind: "word", ...payload };
+  activateTab("understand");
+  showContextCard({ kind: "word", title: payload.word, page: payload.page, section: payload.section, sentence: payload.sentence });
+  setChips([
+    { label: "换种解释", onClick: () => askWord("请换一个角度解释，先给反直觉的一点，再给定义。") },
+    { label: "更多例句", onClick: () => askWord("再给两个论文语境下的英文例句，并翻译成中文。") },
+    { label: "保存生词", onClick: saveWord },
+    { label: "追问", onClick: () => focusFollowup() }
+  ]);
+  $("followupForm").hidden = false;
+  if (!isChatReady(state.settings)) return showModelHint($("understandAnswer"));
+  askWord("");
+}
+
+function askWord(extra) {
+  const ctx = state.ctx;
+  if (!ctx || !isChatReady(state.settings)) return showModelHint($("understandAnswer"));
+  if (!ctx) return;
+  const messages = wordMessages({
+    word: ctx.word,
+    sentence: ctx.sentence,
+    paragraph: ctx.paragraph,
+    section: ctx.section,
+    page: ctx.page,
+    paper: paperMeta(),
+    prevParagraph: neighborParagraph(ctx.paragraph, -1),
+    nextParagraph: neighborParagraph(ctx.paragraph, 1)
+  });
+  if (extra) {
+    messages[messages.length - 1].content += `\n\n额外要求：${extra}`;
+  }
+  streamInto($("understandAnswer"), messages, { onFinish: (text) => { state.lastUnderstand = text; } });
+}
+
+function runSelection(action, payload) {
+  state.ctx = { kind: "selection", action, ...payload };
+  hideToolbar();
+  activateTab("understand");
+  const title = payload.text.length > 60 ? `${payload.text.slice(0, 60)}…` : payload.text;
+  showContextCard({ kind: "selection", title, page: payload.page, section: payload.section, sentence: payload.paragraph?.slice(0, 220) });
+  setChips([
+    { label: "翻译", onClick: () => askSelection("translate") },
+    { label: "解释", onClick: () => askSelection("explain") },
+    { label: "大白话", onClick: () => askSelection("simplify") },
+    { label: "拆公式", onClick: () => askSelection("formula") },
+    { label: "审稿视角", onClick: () => askSelection("critique") },
+    { label: "追问", onClick: () => focusFollowup() }
+  ]);
+  $("followupForm").hidden = false;
+  if (!isChatReady(state.settings)) return showModelHint($("understandAnswer"));
+  askSelection(action);
+}
+
+function askSelection(action) {
+  const ctx = state.ctx;
+  if (!ctx || !isChatReady(state.settings)) return showModelHint($("understandAnswer"));
+  if (!ctx) return;
+  state.ctx.action = action;
+  document.querySelectorAll("#ctxActions .chip").forEach((chip) => chip.classList.toggle("active", chip.dataset.action === action));
+  const messages = selectionMessages({
+    action,
+    text: ctx.text,
+    paper: paperMeta(),
+    page: ctx.page,
+    section: ctx.section,
+    paragraph: ctx.paragraph
+  });
+  streamInto($("understandAnswer"), messages, { onFinish: (text) => { state.lastUnderstand = text; } });
+}
+
+function showModelHint(container) {
+  container.innerHTML = `<p class="muted">已经取到词和上下文。要生成解释，先在「<a href="#" id="hintSettings">设置</a>」里配置模型。</p>`;
+  container.querySelector("#hintSettings")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    activateTab("settings");
+  });
+}
+
+function neighborParagraph(text, offset) {
+  const paragraphs = state.model?.paragraphs || [];
+  const index = paragraphs.findIndex((paragraph) => paragraph.text === text);
+  if (index < 0) return "";
+  return paragraphs[index + offset]?.text || "";
+}
+
+async function saveWord() {
+  const ctx = state.ctx;
+  if (!ctx || ctx.kind !== "word") return;
+  await addVocab({
+    word: ctx.word,
+    meaning: state.lastUnderstand.slice(0, 400),
+    context: ctx.sentence || ctx.paragraph?.slice(0, 500) || "",
+    page: ctx.page,
+    title: state.docTitle
+  });
+  toast("已加入生词本");
+}
+
+function focusFollowup() {
+  const input = $("followupInput");
+  input.focus();
+}
+
+function bindFollowup() {
+  $("followupForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const question = $("followupInput").value.trim();
+    if (!question || !state.ctx) return;
+    $("followupInput").value = "";
+    const ctx = state.ctx;
+    const excerpt = (ctx.kind === "word" ? ctx.sentence : ctx.text) || "";
+    const prefix = `关于第 ${ctx.page} 页${ctx.section ? `「${ctx.section}」` : ""}的内容：\n"""\n${excerpt.slice(0, 900)}\n"""`;
+    activateTab("qa");
+    askQuestion(question, `${prefix}\n\n${question}`);
+  });
+}
+
+/* ---------------- 问答 ---------------- */
+
+function renderQaTurn(question) {
+  const turn = document.createElement("div");
+  turn.className = "qa-turn";
+  turn.innerHTML = `<div class="qa-q">${escapeHtml(question)}</div><div class="qa-a"><div class="answer streaming"></div></div>`;
+  $("qaMessages").append(turn);
+  $("qaMessages").scrollTop = $("qaMessages").scrollHeight;
+  return turn.querySelector(".answer");
+}
+
+async function askQuestion(question, modelQuestion = question) {
+  if (!requireModel()) return;
+  if (state.qaBusy) {
+    toast("上一个问题还在回答中");
+    return;
+  }
+  state.qaBusy = true;
+  $("qaMessages").querySelector(".empty-hint")?.remove();
+  const answerEl = renderQaTurn(question);
+  const citations = $("qaCitations");
+  citations.hidden = true;
+  citations.innerHTML = "";
+
+  let chunks = [];
+  try {
+    if ($("ragToggle").checked && state.retriever) {
+      citations.hidden = false;
+      citations.textContent = "检索原文…";
+      chunks = await retrieve({
+        question: modelQuestion,
+        retriever: state.retriever,
+        docId: state.docId,
+        settings: state.settings,
+        client: state.client,
+        onStatus: (text) => { citations.textContent = text || ""; }
+      });
+      renderCitations(chunks);
+    }
+    const answer = await streamInto(answerEl, qaMessages({
+      question: modelQuestion,
+      paper: paperMeta(),
+      chunks,
+      history: state.qaHistory
+    }));
+    state.qaHistory.push({ question, answer, chunks });
+    $("qaMessages").scrollTop = $("qaMessages").scrollHeight;
+  } catch (error) {
+    answerEl.innerHTML = `<p class="answer-error">${escapeHtml(error.message)}</p>`;
+  } finally {
+    state.qaBusy = false;
+  }
+}
+
+function renderCitations(chunks) {
+  const box = $("qaCitations");
+  box.innerHTML = "";
+  if (!chunks.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const label = document.createElement("span");
+  label.className = "muted small";
+  label.textContent = "引用：";
+  box.append(label);
+  for (const chunk of chunks) {
+    const chip = document.createElement("button");
+    chip.className = "citation";
+    chip.type = "button";
+    chip.textContent = `p.${chunk.page}${chunk.section ? ` · ${chunk.section.slice(0, 18)}` : ""}`;
+    chip.title = chunk.text.slice(0, 220);
+    chip.addEventListener("click", () => state.viewer.goToPage(chunk.page));
+    box.append(chip);
+  }
+}
+
+function bindQa() {
+  $("qaForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const question = $("qaInput").value.trim();
+    if (!question) return;
+    $("qaInput").value = "";
+    askQuestion(question);
+  });
+  $("qaInput").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      $("qaForm").requestSubmit();
+    }
+  });
+  $("qaClear").addEventListener("click", () => {
+    state.qaHistory = [];
+    $("qaMessages").innerHTML = `<div class="empty-hint small"><p>已清空。继续提问吧。</p></div>`;
+    $("qaCitations").hidden = true;
+  });
+}
+
+/* ---------------- 全文 ---------------- */
+
+function bindFull() {
+  document.querySelectorAll(".task").forEach((button) => {
+    button.addEventListener("click", () => {
+      const task = button.dataset.task;
+      if (task === "translate") return runTranslate();
+      runOverview(task, button);
+    });
+  });
+
+  $("cancelTrans").addEventListener("click", () => {
+    if (!state.translating) return;
+    state.cancelTrans = true;
+    $("transStatus").textContent = "正在停止…";
+  });
+
+  $("exportBilingual").addEventListener("click", () => exportMarkdown("bilingual"));
+  $("exportZh").addEventListener("click", () => exportMarkdown("zh"));
+}
+
+async function runOverview(task, button) {
+  if (!requireModel() || !state.model) {
+    if (!state.model) toast("先打开一篇论文");
+    return;
+  }
+  const spec = OVERVIEW_TASKS[task];
+  if (!spec) return;
+  activateTab("full");
+  document.querySelectorAll(".task").forEach((node) => node.classList.toggle("running", node === button));
+  $("fullOutput").textContent = "";
+  $("transList").innerHTML = "";
+  $("exportRow").hidden = true;
+  const chunks = searchIndex(buildIndex(state.retriever?.chunks || []), spec.query, { limit: 8 });
+  await streamInto($("fullOutput"), overviewMessages({ task, paper: paperMeta(), chunks }));
+  document.querySelectorAll(".task").forEach((node) => node.classList.remove("running"));
+}
+
+async function runTranslate() {
+  if (!requireModel() || !state.model) {
+    if (!state.model) toast("先打开一篇论文");
+    return;
+  }
+  if (state.translating) {
+    toast("全文翻译正在进行");
+    return;
+  }
+  activateTab("full");
+  state.translating = true;
+  state.cancelTrans = false;
+  $("exportRow").hidden = true;
+  $("fullOutput").textContent = "";
+  $("transList").innerHTML = "";
+  $("transProgress").hidden = false;
+  $("cancelTrans").hidden = false;
+  $("transBar").style.width = "0%";
+  $("transStatus").textContent = "准备段落…";
+
+  const blocks = researchParagraphs(state.model.paragraphs)
+    .filter((paragraph) => !paragraph.heading && paragraph.text.length > 20)
+    .map((paragraph) => ({ page: paragraph.page, section: paragraph.section || "", text: paragraph.text }));
+
+  if (!blocks.length) {
+    toast("没有可翻译的正文段落");
+    state.translating = false;
+    return;
+  }
+
+  try {
+    const result = await translateBlocks({
+      blocks,
+      docId: state.docId,
+      settings: state.settings,
+      client: state.client,
+      isCancelled: () => state.cancelTrans,
+      onProgress: (done, total, label) => {
+        $("transBar").style.width = `${Math.round((done / total) * 100)}%`;
+        $("transStatus").textContent = `${label} ${done} / ${total}`;
+      },
+      onPartial: (partial) => {
+        state.transBlocks = partial;
+        renderTranslation(partial);
+      }
+    });
+    state.transBlocks = result.blocks;
+    renderTranslation(result.blocks);
+    $("transBar").style.width = `${Math.round((result.done / result.total) * 100)}%`;
+    $("transStatus").textContent = result.cancelled
+      ? `已停止：完成 ${result.done} / ${result.total} 段`
+      : `完成 ${result.done} / ${result.total} 段`;
+    $("exportRow").hidden = result.done === 0;
+    $("cancelTrans").hidden = true;
+  } catch (error) {
+    $("transStatus").textContent = `翻译失败：${error.message}`;
+  } finally {
+    state.translating = false;
+  }
+}
+
+function renderTranslation(blocks) {
+  const list = $("transList");
+  list.innerHTML = "";
+  let lastPage = null;
+  for (const block of blocks) {
+    if (block.page !== lastPage) {
+      const page = document.createElement("div");
+      page.className = "trans-page";
+      page.textContent = `第 ${block.page} 页`;
+      list.append(page);
+      lastPage = block.page;
+    }
+    const item = document.createElement("div");
+    item.className = "trans-block";
+    item.innerHTML = `<div class="trans-src">${escapeHtml(block.text.slice(0, 400))}</div><div class="trans-dst">${escapeHtml(block.translation)}</div>`;
+    list.append(item);
+  }
+}
+
+function exportMarkdown(mode) {
+  if (!state.transBlocks.length) return toast("还没有译文");
+  const text = bilingualMarkdown({ title: state.docTitle, blocks: state.transBlocks, mode });
+  const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = translationFilename(state.docTitle, mode);
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+/* ---------------- 选区工具条 ---------------- */
+
+let toolbarPayload = null;
+
+function showToolbar(payload) {
+  toolbarPayload = payload;
+  const bar = $("selToolbar");
+  bar.hidden = false;
+  const width = bar.offsetWidth || 260;
+  const left = Math.min(Math.max(8, payload.rect.left), window.innerWidth - width - 8);
+  let top = payload.rect.bottom + 8;
+  if (top + 40 > window.innerHeight) top = Math.max(8, payload.rect.top - 42);
+  bar.style.left = `${left}px`;
+  bar.style.top = `${top}px`;
+}
+
+function hideToolbar() {
+  $("selToolbar").hidden = true;
+}
+
+function bindToolbar() {
+  $("selToolbar").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button || !toolbarPayload) return;
+    runSelection(button.dataset.action, toolbarPayload);
+  });
+  document.addEventListener("mousedown", (event) => {
+    if ($("selToolbar").contains(event.target)) return;
+    hideToolbar();
+  });
+  window.addEventListener("scroll", hideToolbar, { passive: true, capture: true });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hideToolbar();
+  });
+}
+
+/* ---------------- 布局 / 拆分 ---------------- */
+
+function bindSplitter() {
+  const splitter = $("splitter");
+  const saved = Number(localStorage.getItem("apr-side-width"));
+  if (saved > 320) document.documentElement.style.setProperty("--side-width", `${saved}px`);
+
+  splitter.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    splitter.classList.add("drag");
+    const move = (moveEvent) => {
+      const width = Math.min(Math.max(320, window.innerWidth - moveEvent.clientX), window.innerWidth * 0.7);
+      document.documentElement.style.setProperty("--side-width", `${Math.round(width)}px`);
+    };
+    const up = () => {
+      splitter.classList.remove("drag");
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+      localStorage.setItem("apr-side-width", String(parseInt(getComputedStyle(document.documentElement).getPropertyValue("--side-width"), 10) || 430));
+      state.viewer?.reflow();
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+}
+
+function bindZoom() {
+  $("zoomIn").addEventListener("click", () => {
+    const scale = state.viewer?.setScale((state.viewer?.scale || 1) * 1.1);
+    if (scale) $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
+  });
+  $("zoomOut").addEventListener("click", () => {
+    const scale = state.viewer?.setScale((state.viewer?.scale || 1) / 1.1);
+    if (scale) $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
+  });
+  $("zoomLabel").addEventListener("click", () => {
+    state.viewer?.reflow();
+    if (state.viewer) $("zoomLabel").textContent = `${Math.round(state.viewer.scale * 100)}%`;
+  });
+  $("prevPage").addEventListener("click", () => state.viewer?.goToPage(Math.max(1, state.viewer.currentPage - 1)));
+  $("nextPage").addEventListener("click", () => state.viewer?.goToPage((state.viewer.currentPage || 1) + 1));
+}
+
+/* ---------------- 启动 ---------------- */
+
+async function init() {
+  await loadSettings();
+  bindSettings();
+  bindToolbar();
+  bindSplitter();
+  bindZoom();
+  bindQa();
+  bindFull();
+  bindFollowup();
+
+  document.querySelectorAll(".tab").forEach((tab) => {
+    tab.addEventListener("click", () => activateTab(tab.dataset.tab));
+  });
+
+  state.viewer = new PdfViewer({
+    pane: $("pdfPane"),
+    pagesEl: $("pages"),
+    onProgress: (page, total) => {
+      $("docTitle").textContent = `解析文字层 ${page} / ${total}…`;
+    },
+    onModel: (model, { scale }) => {
+      $("pageNav").hidden = false;
+      $("zoomBox").hidden = false;
+      $("pageIndicator").textContent = `1 / ${model.pages.length}`;
+      $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
+    },
+    onPageChange: (page, total) => {
+      $("pageIndicator").textContent = `${page} / ${total}`;
+    },
+    onWord: (payload) => {
+      hideToolbar();
+      runWord(payload);
+    },
+    onSelection: (payload) => {
+      if (!payload.text || payload.text.length > 6000) return;
+      showToolbar(payload);
+    }
+  });
+
+  $("fileInput").addEventListener("change", (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    openFile(file);
+  });
+
+  $("urlOpen").addEventListener("click", () => {
+    const value = $("urlInput").value.trim();
+    if (!value) return toast("先粘贴 PDF 链接");
+    openUrl(value);
+  });
+  $("urlInput").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      $("urlOpen").click();
+    }
+  });
+
+  const dropZone = $("dropZone");
+  for (const type of ["dragenter", "dragover"]) {
+    dropZone.addEventListener(type, (event) => {
+      event.preventDefault();
+      dropZone.classList.add("drag");
+    });
+    $("pdfPane").addEventListener(type, (event) => event.preventDefault());
+  }
+  for (const type of ["dragleave", "drop"]) {
+    dropZone.addEventListener(type, (event) => {
+      event.preventDefault();
+      dropZone.classList.remove("drag");
+    });
+  }
+  dropZone.addEventListener("drop", (event) => {
+    const file = [...(event.dataTransfer?.files || [])].find((item) => /pdf$/i.test(item.name) || item.type === "application/pdf");
+    if (file) openFile(file);
+    else toast("请拖入 PDF 文件");
+  });
+
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => state.viewer?.reflow(), 200);
+  });
+
+  await refreshRecent();
+
+  const params = new URLSearchParams(location.search);
+  const docId = params.get("doc");
+  const onlineUrl = params.get("url");
+  if (docId) loadRecent(docId);
+  else if (onlineUrl) openUrl(onlineUrl);
+}
+
+init();

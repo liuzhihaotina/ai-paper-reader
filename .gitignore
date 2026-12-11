@@ -1,0 +1,9 @@
+node_modules/
+log/
+.ref/
+tests/.tmp/
+tests/fixtures/*.pdf
+*.zip
+.DS_Store
+Thumbs.db
+tests/.cache/

@@ -1,0 +1,66 @@
+/** 设置：模型、嵌入、目标语言。密钥只存 chrome.storage.local。 */
+
+import { PROVIDER_PRESETS, presetById } from "./provider.js";
+
+export const DEFAULT_SETTINGS = Object.freeze({
+  presetId: "openai",
+  kind: "openai",
+  baseUrl: "https://api.openai.com/v1",
+  apiKey: "",
+  model: "gpt-4o-mini",
+  temperature: 0.2,
+  maxTokens: 4096,
+  targetLang: "简体中文",
+  embedEnabled: false,
+  embedMode: "ark-multimodal",
+  embedBaseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+  embedApiKey: "",
+  embedModel: "doubao-embedding-vision-251215",
+  ragTopK: 6
+});
+
+export function withPreset(settings, presetId) {
+  const preset = presetById(presetId);
+  return {
+    ...settings,
+    presetId: preset.id,
+    kind: preset.kind,
+    baseUrl: preset.baseUrl,
+    model: preset.model
+  };
+}
+
+export function normalizeSettings(raw) {
+  const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
+  merged.temperature = clamp(Number(merged.temperature), 0, 1.5, DEFAULT_SETTINGS.temperature);
+  merged.ragTopK = clamp(Number(merged.ragTopK), 2, 12, DEFAULT_SETTINGS.ragTopK);
+  merged.maxTokens = clamp(Number(merged.maxTokens), 256, 8192, DEFAULT_SETTINGS.maxTokens);
+  merged.baseUrl = String(merged.baseUrl || "").trim();
+  merged.model = String(merged.model || "").trim();
+  merged.kind = ["openai", "anthropic", "gemini"].includes(merged.kind) ? merged.kind : "openai";
+  merged.embedMode = merged.embedMode === "openai" ? "openai" : "ark-multimodal";
+  return merged;
+}
+
+export function isChatReady(settings) {
+  const value = normalizeSettings(settings);
+  return Boolean(value.baseUrl && value.model && (value.apiKey || isLocalBase(value.baseUrl)));
+}
+
+export function isEmbedReady(settings) {
+  const value = normalizeSettings(settings);
+  if (!value.embedEnabled) return false;
+  const baseUrl = value.embedBaseUrl || value.baseUrl;
+  return Boolean(baseUrl && value.embedModel && (value.embedApiKey || value.apiKey || isLocalBase(baseUrl)));
+}
+
+function isLocalBase(baseUrl) {
+  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(`${String(baseUrl || "").replace(/\/?$/, "/")}`);
+}
+
+export const PRESET_OPTIONS = PROVIDER_PRESETS.map(({ id, label }) => ({ id, label }));
+
+function clamp(value, min, max, fallback) {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}

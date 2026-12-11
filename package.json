@@ -1,0 +1,21 @@
+{
+  "name": "ai-paper-reader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome MV3 学术论文 AI 阅读助手：语境词典、选区解释、全文翻译、论文级 RAG 问答",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\"",
+    "e2e": "node tests/e2e/run-e2e.mjs",
+    "vendor": "node scripts/vendor-pdfjs.mjs"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.5",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "4.10.38",
+    "puppeteer-core": "^24.10.0"
+  }
+}

@@ -1,0 +1,110 @@
+# 设计与取舍（2026-12-11）
+
+## 1. 需求边界
+
+要的不是"PDF 翻译插件"，而是**在线阅读论文时的 AI 助手**，三个粒度：
+
+1. **词**：双击单词，结合本句/本段/章节解释，而不是词典释义。
+2. **段**：选中文字，翻译、解释、改写、拆公式、审稿。
+3. **篇**：全文翻译、摘要/方法/创新/局限，以及带页码引用的多轮问答。
+
+外加一个明确约束：**在线看 PDF**。用户在 arXiv 或网页 PDF 标签页时，扩展应能直接接管，不必先下载再上传。
+
+## 2. 为什么没有直接 fork 现成项目
+
+先验证了四个候选（仓库均存在，2026-12-11 用 `git ls-remote` 确认）：
+
+| 项目 | 许可 | 实测结构 | 结论 |
+| --- | --- | --- | --- |
+| [open-immerse](https://github.com/wisdom-km/open-immerse) | MIT | 零构建 MV3；`pdf/viewer.js` 单文件 16.6k 行；含公式流水线、arXiv 源码、笔记、文献库 | 最接近，但二次开发要改一个 1.6 万行的阅读器；本项目的核心交互（双击取词）需要新增文字层命中路径 |
+| [FluentRead](https://github.com/FluentRead/FluentRead) | GPL-3.0 | WXT + pnpm workspace，约 300MB 工作区，网页翻译强、PDF 为嵌框 | GPL 传染性 + 方向是"网页/文档翻译"，不是论文问答 |
+| [PDFMathTranslate](https://github.com/PDFMathTranslate/PDFMathTranslate) | AGPL-3.0 | Python 后端 + CLI/GUI/Docker，版面保持强 | 是翻译后端，不是阅读器；AGPL；不适合作为浏览器扩展底座 |
+| [PaperBridge](https://github.com/haoyunLi/PaperBridge) | 未声明 | 原生 macOS 应用（Swift + Ollama） | 交互可参考，Windows 上不可用 |
+
+**决定：从零实现一个薄的阅读器**（约 3k 行，含测试），只借用产品思路，不复制代码。原因：
+
+- 交互保真：双击取词需要在 PDF.js 文字层上精确命中，自己控制 DOM 最稳。
+- 可维护：核心逻辑（段落、切块、BM25、Prompt、Provider、缓存）全部纯函数，31 个单测覆盖。
+- 许可干净：不引入 GPL/AGPL 代码；仅 vendor pdfjs-dist（Apache-2.0）与 markdown-it（MIT）。
+- 零构建：`chrome://extensions` 直接加载目录，改完刷新即生效，适合长期迭代。
+
+代价：没有 open-immerse 的公式裁图、arXiv 源码 KaTeX、笔记系统。这些列在路线图，不影响三档理解的主链路。
+
+## 3. 架构
+
+```
+┌────────────────────────── reader.html（扩展页） ──────────────────────────┐
+│  PdfViewer (PDF.js)            Sidebar                                  │
+│  ├─ 懒渲染 canvas              ├─ 理解：词/选区 + 流式 Markdown          │
+│  ├─ TextLayer（可选文字）       ├─ 问答：RAG + 页码引用                   │
+│  ├─ 段落重建 → DocModel        ├─ 全文：摘要/方法/创新/局限/逐段翻译      │
+│  └─ 双击/选区事件              └─ 设置：Provider / Embedding             │
+└───────────────▲───────────────────────────────────┬──────────────────────┘
+                │ IndexedDB                          │ port 流式消息
+      docs / translations / vectors / vocab          ▼
+┌──────────────────────── background/service-worker.js ─────────────────────┐
+│ 唯一持有 API Key；唯一发 fetch；SSE 解析后按 delta 回传                     │
+└───────────────────────────────┬───────────────────────────────────────────┘
+                                ▼
+             OpenAI 兼容 / Anthropic / Gemini / Ark Embedding
+```
+
+要点：
+
+- **密钥不出 service worker**：页面只发"消息数组 + 参数"，SW 读 `chrome.storage.local` 组装请求。页面被 XSS 也拿不到 Key（扩展页本身 CSP 为 `script-src 'self'`）。
+- **零构建**：ES modules + vendor 文件；无 Vite/WXT，减少升级与锁文件负担。
+- **本地优先**：PDF 二进制、译文、向量、生词本都在 IndexedDB；`unlimitedStorage` 避免配额打断。
+
+## 4. 文档模型：从文字层到可用上下文
+
+`src/core/paragraphs.js` 是纯函数，输入 pdf.js `getTextContent()` 的 items：
+
+1. **行聚类**：按基线 y 聚合，容差 `max(1.5, 行高×0.45)`；同一基线上按 x 间隙再切一次，避免把左右栏粘成一行。
+2. **阅读顺序**：检测双栏（左右各有 ≥6 行且不跨中线），栏带内先左后右；通栏标题/图表切断栏带。
+3. **段落**：行距 > `max(行高×1.9, 中位行距×1.35)`、跨栏、标题、短行句末等条件断段；行末连字符保留（`dot-product` 比自动断词常见）。
+4. **章节**：编号标题正则 + 常见章节名 + 字号明显大于正文；标题作为 section 传播到后续段落。
+5. **标题/摘要**：首页最大字号行组为标题；`Abstract` 标题后到下一个标题之间为摘要；兜底取首页前三段。
+
+实测 arXiv 1706.03762：15 页、标题正确、章节与正文段落可用。复杂版面（跨栏图、脚注）仍是启发式，可能断段不准——但送给模型的永远是"句子 + 段落 + 章节 + 页码"，单段误差不会毁掉回答。
+
+## 5. 三档 Prompt
+
+`src/core/context.js` 集中管理，便于做 A/B：
+
+- **词**：系统提示固定输出「文中义 / 词性读音 / 为什么是这个意思 / 搭配 / 例句」；用户消息附标题、章节结构、摘要、前后段、所在段落、所在句。
+- **段**：动作映射到任务（translate/explain/simplify/formula/critique），要求"不要复述原文"。
+- **篇**：检索片段以 `[第 N 页 · 章节]` 形式注入；系统提示要求 `[p.N]` 引用、证据不足要说明缺什么。
+- **翻译**：`[[n]]` 编号协议批量翻译，解析失败自动降级逐段；每段独立缓存。
+
+## 6. 检索：两套后端，一个接口
+
+`src/reader/rag.js`：
+
+- **默认 BM25**：`src/core/bm25.js`，k1=1.5/b=0.75；英文词 + 中文二元组；章节标题重复两次加权。中文问题先让模型输出英文关键词（一次廉价调用），解决"中文问、英文原文"的错配。
+- **可选向量**：任意 OpenAI 兼容 `/embeddings`，或 **OpenViking 同款 Ark 多模态 embedding**（`doubao-embedding-vision-251215`，2048 维）。Ark 端点 `/api/v3/embeddings/multimodal` 一次只接受一条 `{type:"text"}`，因此按条请求、并发 3、逐段缓存；同一论文第二次提问不再付费。
+- 向量索引首次建立时按 8 条一批向页面汇报进度；失败自动回退 BM25，不阻塞问答。
+
+## 7. 缓存与成本
+
+| 数据 | 键 | 位置 |
+| --- | --- | --- |
+| 论文原文 | docId | IndexedDB `docs` |
+| 段落译文 | `t:docId:lang:hash(model+text)` | `translations` |
+| 段落向量 | `docId:model:hash(hash+model)` | `vectors` |
+| 生词 | 自增 UUID | `vocab` |
+
+同一段落在换模型后会重新翻译（符合预期）；换问题不会重复翻译。全文翻译可中断，已完成的段落保留。
+
+## 8. 测试策略
+
+- **单元**（31 个）：分句/缩写、分词、行聚类、双栏顺序、段落合并、标题/摘要、切块、BM25、三家 Provider 的请求与 SSE、Prompt 上下文、翻译编号解析、设置夹取、IndexedDB、导出、URL 归一。
+- **E2E**：Chrome for Testing + 本地假模型（OpenAI 兼容 SSE）。真实链路：加载扩展 → 上传 PDF → 双击取词（断言 Prompt 含句子/段落/页码）→ 问答（断言检索片段与引用）→ 全文翻译（断言译文与导出按钮）→ `?url=` 在线 PDF。截图在 `tests/.tmp/`，跑通版本存 `docs/assets/`。
+- 为什么用 Chrome for Testing：品牌 Chrome 137+ 移除了 `--load-extension`，headless 无法加载未打包扩展。
+
+## 9. 风险与后续
+
+- 扫描版 PDF 无文字层：需要 OCR；当前会提示"无文字层"。
+- 公式/图表：文字层质量差，下一步接视觉模型或 PDF 裁图。
+- 双栏/脚注段落：启发式误差；可用版面模型（如 DocLayout）替换。
+- 首次向量索引耗时：可改为后台预建或仅索引摘要/方法章节。
+- 多文档库、Zotero、引用高亮：产品化方向，但会显著增加存储与 UI 复杂度，暂缓。

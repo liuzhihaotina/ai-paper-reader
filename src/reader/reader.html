@@ -23,7 +23,9 @@
         <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
         <div class="page-nav" hidden id="pageNav">
           <button class="icon-btn" id="prevPage" title="上一页">‹</button>
-          <span id="pageIndicator">1 / 1</span>
+          <input id="pageInput" class="page-input" type="text" inputmode="numeric" value="1"
+                 aria-label="当前页码，输入后按回车跳转" title="输入页码后回车跳转">
+          <span class="page-total">/ <span id="pageTotal">1</span></span>
           <button class="icon-btn" id="nextPage" title="下一页">›</button>
         </div>
         <div class="zoom" hidden id="zoomBox">

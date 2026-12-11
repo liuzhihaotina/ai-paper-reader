@@ -248,7 +248,8 @@ export class PdfViewer {
     const shell = this.pagesEl.querySelector(`.page[data-page="${pageNo}"]`);
     if (!shell) return;
     const top = shell.offsetTop - 12;
-    this.pane.scrollTo({ top, behavior: "smooth" });
+    // 页码跳转用即时滚动：几十页的平滑动画反而难对齐。
+    this.pane.scrollTo({ top });
   }
 
   setScale(next) {

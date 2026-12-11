@@ -252,7 +252,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
     $("docTitle").textContent = state.docTitle;
     $("docTitle").title = state.docTitle;
     state.retriever = buildRetriever(model);
-    $("pageIndicator").textContent = `1 / ${model.pages.length}`;
+    setPageIndicator(1, model.pages.length);
     resetPanels();
     if (persist) {
       try {
@@ -806,6 +806,56 @@ function bindSplitter() {
   });
 }
 
+function setPageIndicator(page, total) {
+  const input = $("pageInput");
+  if (total) $("pageTotal").textContent = String(total);
+  if (document.activeElement !== input) input.value = String(page);
+}
+
+function pageCount() {
+  return state.model?.pages?.length || state.viewer?.pdf?.numPages || 0;
+}
+
+function jumpToPageInput() {
+  const input = $("pageInput");
+  const total = pageCount();
+  const wanted = parseInt(input.value, 10);
+  if (!total) return;
+  if (!Number.isFinite(wanted) || wanted < 1) {
+    toast(`请输入 1 到 ${total} 的页码`);
+    input.value = String(state.viewer?.currentPage || 1);
+    input.select();
+    return;
+  }
+  const target = Math.min(wanted, total);
+  if (target !== wanted) toast(`已跳到最后一页（共 ${total} 页）`);
+  state.viewer.goToPage(target);
+  if (state.viewer) state.viewer.currentPage = target;
+  setPageIndicator(target, total);
+  input.blur();
+}
+
+function bindPageInput() {
+  const input = $("pageInput");
+  input.addEventListener("focus", () => input.select());
+  input.addEventListener("input", () => {
+    input.value = input.value.replace(/[^\d]/g, "").slice(0, 5);
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      jumpToPageInput();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      input.value = String(state.viewer?.currentPage || 1);
+      input.blur();
+    }
+  });
+  input.addEventListener("blur", () => {
+    input.value = String(state.viewer?.currentPage || 1);
+  });
+}
+
 function bindZoom() {
   $("zoomIn").addEventListener("click", () => {
     const scale = state.viewer?.setScale((state.viewer?.scale || 1) * 1.1);
@@ -831,6 +881,7 @@ async function init() {
   bindToolbar();
   bindSplitter();
   bindZoom();
+  bindPageInput();
   bindQa();
   bindFull();
   bindFollowup();
@@ -848,11 +899,11 @@ async function init() {
     onModel: (model, { scale }) => {
       $("pageNav").hidden = false;
       $("zoomBox").hidden = false;
-      $("pageIndicator").textContent = `1 / ${model.pages.length}`;
+      setPageIndicator(1, model.pages.length);
       $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
     },
     onPageChange: (page, total) => {
-      $("pageIndicator").textContent = `${page} / ${total}`;
+      setPageIndicator(page, total);
     },
     onWord: (payload) => {
       hideToolbar();

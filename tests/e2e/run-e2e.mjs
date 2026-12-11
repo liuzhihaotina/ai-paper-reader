@@ -132,6 +132,23 @@ async function main() {
     if (!wordPrompt.includes(needle)) throw new Error(`取词上下文缺少「${needle}」`);
   }
   log("双击取词 + 语境 Prompt 通过");
+
+  // 2.5 页码输入跳转（含越界夹取）
+  await page.click("#pageInput", { clickCount: 3 });
+  await page.type("#pageInput", "2");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#pageInput").value === "2", { timeout: 10000 });
+  const scrolled = await page.$eval("#pdfPane", (node) => node.scrollTop);
+  if (scrolled < 100) throw new Error("输入页码后没有滚动到第 2 页");
+  await page.click("#pageInput", { clickCount: 3 });
+  await page.type("#pageInput", "99");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#pageInput").value === "2", { timeout: 5000 });
+  await page.click("#pageInput", { clickCount: 3 });
+  await page.type("#pageInput", "1");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#pageInput").value === "1", { timeout: 10000 });
+  log("页码输入跳转通过（含 99 → 最后一页夹取）");
   await page.screenshot({ path: path.join(tmpDir, "e2e-word.png") });
   screenshots.push("e2e-word.png");
 

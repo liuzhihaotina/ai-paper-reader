@@ -21,6 +21,15 @@ chrome.action.onClicked.addListener((tab) => {
   chrome.tabs.create({ url: target });
 });
 
+// 可选：浏览器里直接打开 PDF 链接时，自动接到本阅读器（默认关，设置里开启）。
+chrome.webNavigation.onBeforeNavigate.addListener(async (details) => {
+  if (details.frameId !== 0 || !isPaperUrl(details.url)) return;
+  const { settings } = await chrome.storage.local.get("settings");
+  if (!settings?.autoOpenPdf) return;
+  const target = chrome.runtime.getURL("src/reader/reader.html") + `?url=${encodeURIComponent(details.url)}`;
+  chrome.tabs.update(details.tabId, { url: target });
+});
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "apr-ai") return;
   const controllers = new Set();

@@ -55,6 +55,13 @@
 - **零构建**：ES modules + vendor 文件；无 Vite/WXT，减少升级与锁文件负担。
 - **本地优先**：PDF 二进制、译文、向量、生词本都在 IndexedDB；`unlimitedStorage` 避免配额打断。
 
+### 3.1 在线 PDF 的两种进入方式
+
+- **手动**：`chrome.action.onClicked` 读取当前标签 URL，命中 `.pdf` / arXiv `abs|pdf` 就带 `?url=` 打开阅读器。
+- **自动（可选）**：`chrome.webNavigation.onBeforeNavigate` 在主框架导航前拦截，由 `settings.autoOpenPdf` 控制；默认关，避免劫持用户下载。拦截目标只认 http(s) 与论文形态 URL，阅读器自身是 `chrome-extension://`，不会循环。
+
+Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；因此"接管"必须是换页面，而不是在原生查看器上叠 UI。
+
 ## 4. 文档模型：从文字层到可用上下文
 
 `src/core/paragraphs.js` 是纯函数，输入 pdf.js `getTextContent()` 的 items：

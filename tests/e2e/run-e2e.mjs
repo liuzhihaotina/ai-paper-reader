@@ -178,6 +178,18 @@ async function main() {
   if (!/Attention Is All You Need/i.test(onlineTitle)) throw new Error(`在线 PDF 标题不对：${onlineTitle}`);
   log("在线 PDF 直链打开通过");
 
+  // 6. 设置「自动接管」后，普通 PDF 链接直接进阅读器
+  await online.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, autoOpenPdf: true } });
+  });
+  const auto = await browser.newPage();
+  auto.on("pageerror", (error) => pageErrors.push(`auto: ${error.message}`));
+  await auto.goto(`${mock.baseUrl.replace(/\/v1$/, "")}/paper.pdf`, { waitUntil: "domcontentloaded" }).catch(() => {});
+  await auto.waitForFunction(() => location.href.startsWith("chrome-extension://"), { timeout: 20000 });
+  await auto.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  log("自动接管 PDF 链接通过");
+
   if (pageErrors.length) throw new Error(`页面脚本错误: ${pageErrors.join("; ")}`);
 
   console.log("\nE2E PASS");

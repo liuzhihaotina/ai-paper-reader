@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   temperature: 0.2,
   maxTokens: 4096,
   targetLang: "简体中文",
+  autoOpenPdf: false,
   embedEnabled: false,
   embedMode: "ark-multimodal",
   embedBaseUrl: "https://ark.cn-beijing.volces.com/api/v3",
@@ -39,6 +40,7 @@ export function normalizeSettings(raw) {
   merged.model = String(merged.model || "").trim();
   merged.kind = ["openai", "anthropic", "gemini"].includes(merged.kind) ? merged.kind : "openai";
   merged.embedMode = merged.embedMode === "openai" ? "openai" : "ark-multimodal";
+  merged.autoOpenPdf = merged.autoOpenPdf === true;
   return merged;
 }
 

@@ -142,6 +142,7 @@ function fillSettings() {
   $("apiKeyInput").value = settings.apiKey;
   $("modelInput").value = settings.model;
   $("temperatureInput").value = String(settings.temperature);
+  $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
   $("embedEnabled").checked = settings.embedEnabled;
   $("embedModeSelect").value = settings.embedMode;
@@ -159,6 +160,7 @@ async function saveSettings() {
     apiKey: $("apiKeyInput").value,
     model: $("modelInput").value,
     temperature: Number($("temperatureInput").value),
+    autoOpenPdf: $("autoOpenPdf").checked,
     targetLang: $("targetLangSelect").value,
     embedEnabled: $("embedEnabled").checked,
     embedMode: $("embedModeSelect").value,

@@ -18,6 +18,9 @@
 
 * { box-sizing: border-box; }
 
+/* 作者样式里的 display 会盖掉浏览器默认的 [hidden]，统一兜住。 */
+[hidden] { display: none !important; }
+
 html, body {
   height: 100%;
   margin: 0;

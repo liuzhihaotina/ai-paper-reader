@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
-import { resetDbForTests, addVocab, getDoc, getTranslation, getVector, listDocs, listVocab, putDoc, putTranslation, putVector, removeVocab } from "../src/core/db.js";
+import { resetDbForTests, addVocab, deleteChat, getChat, getDoc, getTranslation, getVector, listDocs, listVocab, putChat, putDoc, putTranslation, putVector, removeVocab } from "../src/core/db.js";
 import { DEFAULT_SETTINGS, isChatReady, isEmbedReady, normalizeSettings, withPreset } from "../src/core/settings.js";
-import { bilingualMarkdown, translationFilename } from "../src/core/export.js";
+import { bilingualMarkdown, translationFilename, vocabCsv } from "../src/core/export.js";
 import { isPaperUrl, normalizePdfUrl } from "../src/core/url.js";
 
 
@@ -59,4 +59,27 @@ test("IndexedDB：文档、译文、向量、生词本", async () => {
   assert.equal((await listVocab())[0].word, "attention");
   await removeVocab(vocab.id);
   assert.equal((await listVocab()).length, 0);
+});
+
+test("问答历史按论文存取与删除", async () => {
+  resetDbForTests();
+  assert.deepEqual(await getChat("docX"), []);
+  await putChat("docX", [{ question: "q", answer: "a", chunks: [] }]);
+  assert.equal((await getChat("docX"))[0].answer, "a");
+  await putChat("docY", [{ question: "q2", answer: "a2", chunks: [] }]);
+  assert.equal((await getChat("docY"))[0].question, "q2");
+  await deleteChat("docX");
+  assert.deepEqual(await getChat("docX"), []);
+  assert.equal((await getChat("docY")).length, 1);
+});
+
+test("生词 CSV：BOM、引号转义、换行压平", () => {
+  const csv = vocabCsv([
+    { word: "attention", meaning: '权重"机制"', context: "line1\nline2", title: "T", page: 3, createdAt: Date.UTC(2026, 11, 11) }
+  ]);
+  assert.ok(csv.startsWith("\ufeff"));
+  assert.match(csv, /"权重""机制"""/);
+  assert.match(csv, /"line1 line2"/);
+  assert.match(csv, /2026-12-11/);
+  assert.match(vocabCsv([]), /^\ufeffword,meaning/);
 });

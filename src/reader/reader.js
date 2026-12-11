@@ -6,12 +6,12 @@ import { buildRetriever, retrieve } from "./rag.js";
 import { translateBlocks } from "./translate.js";
 import { OVERVIEW_TASKS, overviewMessages, qaMessages, selectionMessages, wordMessages } from "../core/context.js";
 import { buildIndex, searchIndex } from "../core/bm25.js";
-import { bilingualMarkdown, translationFilename } from "../core/export.js";
+import { bilingualMarkdown, translationFilename, vocabCsv } from "../core/export.js";
 import { researchParagraphs } from "../core/paragraphs.js";
 import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, normalizeSettings, withPreset } from "../core/settings.js";
 import { presetById } from "../core/provider.js";
 import { normalizePdfUrl } from "../core/url.js";
-import { addVocab, deleteDoc, getDoc, listDocs, putDoc } from "../core/db.js";
+import { addVocab, deleteChat, deleteDoc, getChat, getDoc, listDocs, listVocab, putChat, putDoc, removeVocab } from "../core/db.js";
 
 const $ = (id) => document.getElementById(id);
 const md = window.markdownit({ html: false, linkify: true, breaks: true });
@@ -32,6 +32,7 @@ const state = {
   cancelTrans: false,
   transBlocks: [],
   outline: [],
+  qaAnswerEl: null,
   streams: new WeakMap()
 };
 
@@ -56,6 +57,7 @@ function activateTab(name) {
   document.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.tab === name));
   document.querySelectorAll(".panel").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === name));
   if (name === "settings") fillSettings();
+  if (name === "vocab") refreshVocab();
 }
 
 function setStatus(node, text, isError = false) {
@@ -81,6 +83,7 @@ async function streamInto(container, messages, { onFinish } = {}) {
 
   container.classList.add("streaming");
   container.textContent = "";
+  toggleStopButtons();
   let buffer = "";
   let scheduled = false;
   const paint = () => {
@@ -115,7 +118,23 @@ async function streamInto(container, messages, { onFinish } = {}) {
   } finally {
     container.classList.remove("streaming");
     if (state.streams.get(container) === controller) state.streams.delete(container);
+    toggleStopButtons();
   }
+}
+
+/** 哪个容器正在流式生成，就亮哪个「停止」。 */
+function toggleStopButtons() {
+  const busy = (el) => Boolean(el && state.streams.get(el));
+  $("stopUnderstand").hidden = !busy($("understandAnswer"));
+  $("stopFull").hidden = !busy($("fullOutput"));
+  $("stopQa").hidden = !busy(state.qaAnswerEl);
+  $("qaSubmit").hidden = busy(state.qaAnswerEl);
+}
+
+function bindStop() {
+  $("stopUnderstand").addEventListener("click", () => state.streams.get($("understandAnswer"))?.abort());
+  $("stopFull").addEventListener("click", () => state.streams.get($("fullOutput"))?.abort());
+  $("stopQa").addEventListener("click", () => state.streams.get(state.qaAnswerEl)?.abort());
 }
 
 /* ---------------- 设置 ---------------- */
@@ -255,6 +274,9 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
     state.retriever = buildRetriever(model);
     setPageIndicator(1, model.pages.length);
     loadOutline(state.docId);
+    restoreChat(state.docId);
+    const textChars = model.paragraphs.reduce((sum, p) => sum + (p.text?.length || 0), 0);
+    $("noTextBanner").hidden = textChars > 40;
     resetPanels();
     if (persist) {
       try {
@@ -300,6 +322,7 @@ function resetPanels() {
   $("transProgress").hidden = true;
   $("tocDrawer").hidden = true;
   $("tocBtn").hidden = true;
+  $("noTextBanner").hidden = true;
   $("tocList").innerHTML = "";
   state.outline = [];
   state.transBlocks = [];
@@ -485,12 +508,14 @@ async function saveWord() {
   if (!ctx || ctx.kind !== "word") return;
   await addVocab({
     word: ctx.word,
-    meaning: state.lastUnderstand.slice(0, 400),
+    // 流式还没结束时 lastUnderstand 为空，退回取当前已渲染文本
+    meaning: (state.lastUnderstand || $("understandAnswer").textContent || "").slice(0, 400),
     context: ctx.sentence || ctx.paragraph?.slice(0, 500) || "",
     page: ctx.page,
     title: state.docTitle
   });
   toast("已加入生词本");
+  if (document.querySelector('.tab[data-tab="vocab"]').classList.contains("active")) refreshVocab();
 }
 
 function focusFollowup() {
@@ -532,6 +557,7 @@ async function askQuestion(question, modelQuestion = question) {
   state.qaBusy = true;
   $("qaMessages").querySelector(".empty-hint")?.remove();
   const answerEl = renderQaTurn(question);
+  state.qaAnswerEl = answerEl;
   const citations = $("qaCitations");
   citations.hidden = true;
   citations.innerHTML = "";
@@ -557,13 +583,44 @@ async function askQuestion(question, modelQuestion = question) {
       chunks,
       history: state.qaHistory
     }));
-    state.qaHistory.push({ question, answer, chunks });
+    if (answer) {
+      state.qaHistory.push({ question, answer, chunks });
+      persistChat();
+    }
     $("qaMessages").scrollTop = $("qaMessages").scrollHeight;
   } catch (error) {
     answerEl.innerHTML = `<p class="answer-error">${escapeHtml(error.message)}</p>`;
   } finally {
     state.qaBusy = false;
+    state.qaAnswerEl = null;
+    toggleStopButtons();
   }
+}
+
+function persistChat() {
+  if (!state.docId) return;
+  // 引用只留页码/章节/短文本，别把整段原文重复塞进历史
+  const turns = state.qaHistory.slice(-30).map((turn) => ({
+    question: turn.question,
+    answer: turn.answer,
+    chunks: (turn.chunks || []).map((chunk) => ({ page: chunk.page, pageEnd: chunk.pageEnd, section: chunk.section, text: chunk.text }))
+  }));
+  putChat(state.docId, turns).catch((error) => console.warn("保存问答历史失败", error));
+}
+
+async function restoreChat(docId) {
+  const turns = await getChat(docId).catch(() => []);
+  if (docId !== state.docId || !turns.length) return;
+  state.qaHistory = turns;
+  const box = $("qaMessages");
+  box.innerHTML = "";
+  for (const turn of turns) {
+    const node = document.createElement("div");
+    node.className = "qa-turn";
+    node.innerHTML = `<div class="qa-q">${escapeHtml(turn.question)}</div><div class="qa-a"><div class="answer">${md.render(turn.answer || "")}</div></div>`;
+    box.append(node);
+  }
+  box.scrollTop = box.scrollHeight;
 }
 
 function renderCitations(chunks) {
@@ -598,13 +655,15 @@ function bindQa() {
     askQuestion(question);
   });
   $("qaInput").addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    // Enter 发送；Shift+Enter 换行；输入法组词中的 Enter 不触发
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       $("qaForm").requestSubmit();
     }
   });
   $("qaClear").addEventListener("click", () => {
     state.qaHistory = [];
+    if (state.docId) deleteChat(state.docId).catch(() => {});
     $("qaMessages").innerHTML = `<div class="empty-hint small"><p>已清空。继续提问吧。</p></div>`;
     $("qaCitations").hidden = true;
   });
@@ -846,6 +905,69 @@ function bindToc() {
   });
 }
 
+async function refreshVocab() {
+  const items = await listVocab().catch(() => []);
+  $("vocabCount").textContent = `${items.length} 条`;
+  const list = $("vocabList");
+  list.innerHTML = "";
+  if (!items.length) {
+    list.innerHTML = `<div class="empty-hint small"><p>双击取词后点「保存生词」，词条会出现在这里。</p></div>`;
+    return;
+  }
+  for (const item of items) {
+    const card = document.createElement("div");
+    card.className = "vocab-card";
+    const meaning = String(item.meaning || "").slice(0, 200);
+    card.innerHTML = `<div class="vocab-head"><span class="vocab-word">${escapeHtml(item.word)}</span>
+        <button class="vocab-del" title="删除">✕</button></div>
+      ${meaning ? `<div class="vocab-meaning">${escapeHtml(meaning)}</div>` : ""}
+      <div class="vocab-meta">${escapeHtml(item.title || "")}${item.page ? ` · p.${item.page}` : ""}</div>
+      ${item.context ? `<div class="vocab-ctx">${escapeHtml(String(item.context).slice(0, 160))}</div>` : ""}`;
+    card.querySelector(".vocab-del").addEventListener("click", async () => {
+      await removeVocab(item.id);
+      refreshVocab();
+    });
+    list.append(card);
+  }
+}
+
+function bindVocab() {
+  $("vocabExport").addEventListener("click", async () => {
+    const items = await listVocab().catch(() => []);
+    if (!items.length) return toast("生词本是空的");
+    const blob = new Blob([vocabCsv(items)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "paper-vocab.csv";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  });
+  $("vocabClear").addEventListener("click", async () => {
+    const items = await listVocab().catch(() => []);
+    if (!items.length) return;
+    for (const item of items) await removeVocab(item.id);
+    refreshVocab();
+    toast("生词本已清空");
+  });
+}
+
+function bindKeys() {
+  document.addEventListener("keydown", (event) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (event.key === "ArrowLeft") state.viewer?.goToPage(Math.max(1, (state.viewer.currentPage || 1) - 1));
+    else if (event.key === "ArrowRight") state.viewer?.goToPage(Math.min(pageCount(), (state.viewer.currentPage || 1) + 1));
+  });
+  // Ctrl+滚轮缩放（普通滚轮仍是翻页滚动）
+  $("pdfPane").addEventListener("wheel", (event) => {
+    if (!event.ctrlKey || !state.viewer?.pdf) return;
+    event.preventDefault();
+    const scale = state.viewer.setScale(state.viewer.scale * (event.deltaY < 0 ? 1.08 : 1 / 1.08));
+    $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
+  }, { passive: false });
+}
+
 function bindSplitter() {
   const splitter = $("splitter");
   const saved = Number(localStorage.getItem("apr-side-width"));
@@ -947,6 +1069,9 @@ async function init() {
   bindZoom();
   bindPageInput();
   bindToc();
+  bindStop();
+  bindVocab();
+  bindKeys();
   bindQa();
   bindFull();
   bindFollowup();

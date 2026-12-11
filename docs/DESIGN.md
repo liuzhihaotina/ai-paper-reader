@@ -118,6 +118,14 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
 - 为什么用 Chrome for Testing：品牌 Chrome 137+ 移除了 `--load-extension`，headless 无法加载未打包扩展。
 - 额外做过一次真实链路验证（不入库、不写死密钥）：DeepSeek `deepseek-chat` 流式取词 0.8s 返回；中文提问走 Ark `doubao-embedding-vision-251215` 向量检索，3 个段落入缓存，回答带 `p.1 / p.2` 引用。
 
+## 8.5 修缮批（2026-12-11 晚）
+
+- **生词本闭环**：原来只写不读。新增「生词」tab（列表/删除/清空/CSV 导出，BOM+引号转义）；流式未结束时保存，释义兜底取已渲染文本（真机发现的缺陷）。
+- **停止生成**：`streamInto` 的 AbortController 本来就存在，缺的是 UI。按容器映射三个停止按钮（理解/问答/全文），`toggleStopButtons` 统一开关；问答停止时提交按钮换回。停止的部分回答保留并入历史——它仍是有效的对话上下文。
+- **问答历史持久化**：IndexedDB 升 v2 加 `chats` store（keyPath=docId，最多 30 轮）；`?doc=` 重开自动恢复；「清空对话」同步删库。旧库升级只建新 store，不动已有数据。
+- **扫描版检测**：全文段落字符数 ≤40 视为无文字层，sticky 横幅明示"取词/翻译暂不可用"，不再静默失败。
+- **键盘**：Enter 发送（`event.isComposing` 防 IME 误发）、←/→ 翻页（输入框聚焦时不抢）、Ctrl+滚轮缩放（passive:false 才能 preventDefault）。
+
 ## 9. 风险与后续
 
 - 扫描版 PDF 无文字层：需要 OCR；当前会提示"无文字层"。

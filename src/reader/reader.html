@@ -62,6 +62,9 @@
             </div>
           </div>
         </div>
+        <div class="no-text-banner" id="noTextBanner" hidden>
+          这份 PDF 没有文字层（可能是扫描版）。取词、选区、翻译暂不可用；OCR 在路线图中。
+        </div>
         <div class="pages" id="pages" hidden></div>
       </section>
 
@@ -72,6 +75,7 @@
           <button class="tab active" data-tab="understand" role="tab">理解</button>
           <button class="tab" data-tab="qa" role="tab">问答</button>
           <button class="tab" data-tab="full" role="tab">全文</button>
+          <button class="tab" data-tab="vocab" role="tab">生词</button>
           <button class="tab" data-tab="settings" role="tab">设置</button>
         </nav>
 
@@ -87,6 +91,7 @@
             <p>双击正文中的单词，查看它在<b>这句话里</b>的意思。</p>
             <p>选中一段文字，可以翻译、解释、拆公式。</p>
           </div>
+          <div class="answer-tools"><button class="link-btn stop-btn" id="stopUnderstand" hidden>■ 停止生成</button></div>
           <div class="answer" id="understandAnswer"></div>
           <form class="followup" id="followupForm" hidden>
             <input id="followupInput" placeholder="继续追问这一段…" autocomplete="off">
@@ -104,8 +109,9 @@
           </div>
           <div class="citations" id="qaCitations" hidden></div>
           <form class="qa-form" id="qaForm">
-            <textarea id="qaInput" rows="2" placeholder="例如：这篇论文相对 Transformer 变体，真正的创新点是什么？"></textarea>
-            <button class="btn primary" type="submit">提问</button>
+            <textarea id="qaInput" rows="2" placeholder="例如：这篇论文相对 Transformer 变体，真正的创新点是什么？（Enter 发送，Shift+Enter 换行）"></textarea>
+            <button class="btn primary" type="submit" id="qaSubmit">提问</button>
+            <button class="btn" type="button" id="stopQa" hidden>停止</button>
           </form>
         </div>
 
@@ -121,11 +127,25 @@
             <div class="progress-head"><span id="transStatus">准备中…</span><button class="link-btn" id="cancelTrans">停止</button></div>
             <div class="bar"><i id="transBar"></i></div>
           </div>
+          <div class="answer-tools"><button class="link-btn stop-btn" id="stopFull" hidden>■ 停止生成</button></div>
           <div class="answer" id="fullOutput"></div>
           <div class="trans-list" id="transList"></div>
           <div class="export-row" id="exportRow" hidden>
             <button class="btn" id="exportBilingual">导出双语</button>
             <button class="btn" id="exportZh">导出译文</button>
+          </div>
+        </div>
+
+        <div class="panel" data-panel="vocab">
+          <div class="qa-tools">
+            <span class="muted small" id="vocabCount">0 条</span>
+            <div>
+              <button class="link-btn" id="vocabExport">导出 CSV</button>
+              <button class="link-btn" id="vocabClear">清空</button>
+            </div>
+          </div>
+          <div class="vocab-list" id="vocabList">
+            <div class="empty-hint small"><p>双击取词后点「保存生词」，词条会出现在这里。</p></div>
           </div>
         </div>
 

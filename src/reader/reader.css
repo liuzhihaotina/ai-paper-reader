@@ -515,6 +515,34 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .muted { color: var(--muted); }
 .small { font-size: 11.5px; }
 
+/* ---------- stop / vocab / banner ---------- */
+
+.answer-tools { min-height: 0; }
+.answer-tools:has(.stop-btn[hidden]) { display: none; }
+.stop-btn { color: var(--warn); font-size: 12px; padding: 2px 0; }
+.stop-btn:hover { color: var(--danger); }
+
+.vocab-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.vocab-card {
+  border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; background: #fcfcfb;
+}
+.vocab-head { display: flex; align-items: baseline; gap: 8px; }
+.vocab-word { font-size: 15px; font-weight: 650; flex: 1; min-width: 0; word-break: break-word; }
+.vocab-del { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 4px; border-radius: 4px; }
+.vocab-del:hover { color: var(--danger); background: #fde8e8; }
+.vocab-meaning { font-size: 12.5px; color: var(--ink-2); margin: 5px 0 4px; line-height: 1.55; white-space: pre-wrap; }
+.vocab-meta { font-size: 11px; color: var(--muted); }
+.vocab-ctx { font-size: 11.5px; color: var(--muted); margin-top: 4px; border-left: 2px solid var(--line); padding-left: 8px; }
+
+.no-text-banner {
+  position: sticky; top: 0; z-index: 15;
+  margin: 0; padding: 10px 16px;
+  background: #fdf3e3; color: var(--warn);
+  border-bottom: 1px solid #f0dcbc;
+  font-size: 12.5px;
+}
+
 /* ---------- floating toolbar ---------- */
 
 .sel-toolbar {

@@ -1,13 +1,14 @@
 /** IndexedDB：论文原文、译文缓存、向量、生词本。 */
 
 const DB_NAME = "ai-paper-reader";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const STORES = {
   docs: "docs",
   translations: "translations",
   vectors: "vectors",
-  vocab: "vocab"
+  vocab: "vocab",
+  chats: "chats"
 };
 
 let dbPromise = null;
@@ -32,6 +33,9 @@ export function openDb(factory = globalThis.indexedDB) {
       if (!db.objectStoreNames.contains(STORES.vocab)) {
         const store = db.createObjectStore(STORES.vocab, { keyPath: "id" });
         store.createIndex("createdAt", "createdAt");
+      }
+      if (!db.objectStoreNames.contains(STORES.chats)) {
+        db.createObjectStore(STORES.chats, { keyPath: "docId" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -116,6 +120,23 @@ export async function listVocab() {
 export async function removeVocab(id) {
   const db = await openDb();
   return tx(db, STORES.vocab, "readwrite", (store) => store.delete(id));
+}
+
+/** 每篇论文的问答历史：{ docId, turns: [{question, answer, chunks}], updatedAt } */
+export async function getChat(docId) {
+  const db = await openDb();
+  const row = await tx(db, STORES.chats, "readonly", (store) => store.get(docId));
+  return row?.turns || [];
+}
+
+export async function putChat(docId, turns) {
+  const db = await openDb();
+  return tx(db, STORES.chats, "readwrite", (store) => store.put({ docId, turns, updatedAt: Date.now() }));
+}
+
+export async function deleteChat(docId) {
+  const db = await openDb();
+  return tx(db, STORES.chats, "readwrite", (store) => store.delete(docId));
 }
 
 export function resetDbForTests() {

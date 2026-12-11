@@ -133,6 +133,17 @@ async function main() {
   }
   log("双击取词 + 语境 Prompt 通过");
 
+  // 2.1 保存生词 → 生词 tab 可见
+  await page.evaluate(() => {
+    [...document.querySelectorAll("#ctxActions .chip")].find((n) => n.textContent === "保存生词")?.click();
+  });
+  await page.click('.tab[data-tab="vocab"]');
+  await page.waitForFunction(() => document.querySelectorAll(".vocab-card").length === 1, { timeout: 10000 });
+  const vocabWord = await page.$eval(".vocab-word", (node) => node.textContent);
+  if (vocabWord !== "attention") throw new Error(`生词不对：${vocabWord}`);
+  await page.click('.tab[data-tab="understand"]');
+  log("生词本保存与列表通过");
+
   // 2.5 页码输入跳转（含越界夹取）
   await page.click("#pageInput", { clickCount: 3 });
   await page.type("#pageInput", "2");
@@ -185,6 +196,26 @@ async function main() {
   );
   if (!qaRequest) throw new Error("问答请求里没有检索片段");
   log("问答 + 引用通过:", citations.join(" | "));
+
+  // 3.1 问答历史持久化：带 ?doc= 重开后对话仍在
+  const docId = await page.evaluate(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open("ai-paper-reader");
+    req.onsuccess = () => {
+      const db = req.result;
+      const getAll = db.transaction("docs", "readonly").objectStore("docs").getAll();
+      getAll.onsuccess = () => resolve(getAll.result[0]?.id || "");
+      getAll.onerror = () => reject(getAll.error);
+    };
+    req.onerror = () => reject(req.error);
+  }));
+  if (!docId) throw new Error("论文没有存入本地库");
+  await page.goto(`chrome-extension://${extensionId}/src/reader/reader.html?doc=${docId}`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.querySelectorAll(".qa-turn").length >= 1, { timeout: 60000 });
+  await page.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  const restored = await page.$eval(".qa-q", (node) => node.textContent);
+  if (!/attention mechanism/i.test(restored)) throw new Error(`历史恢复不对：${restored}`);
+  await page.click('.tab[data-tab="qa"]');
+  log("问答历史重开恢复通过");
   await page.screenshot({ path: path.join(tmpDir, "e2e-qa.png") });
   screenshots.push("e2e-qa.png");
 

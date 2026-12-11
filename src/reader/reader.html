@@ -21,6 +21,7 @@
       <div class="top-actions">
         <label class="btn primary" for="fileInput">打开 PDF</label>
         <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
+        <button class="btn" id="tocBtn" hidden title="论文目录">目录</button>
         <div class="page-nav" hidden id="pageNav">
           <button class="icon-btn" id="prevPage" title="上一页">‹</button>
           <input id="pageInput" class="page-input" type="text" inputmode="numeric" value="1"
@@ -37,6 +38,13 @@
     </header>
 
     <main class="workspace" id="workspace">
+      <aside class="toc-drawer" id="tocDrawer" hidden aria-label="论文目录">
+        <div class="toc-head">
+          <strong>目录</strong>
+          <button class="icon-btn" id="tocClose" title="关闭">✕</button>
+        </div>
+        <div class="toc-list" id="tocList"></div>
+      </aside>
       <section class="pdf-pane" id="pdfPane">
         <div class="empty-state" id="emptyState">
           <div class="drop-zone" id="dropZone">

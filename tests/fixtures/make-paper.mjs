@@ -2,7 +2,7 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { PDFDocument, StandardFonts } from "pdf-lib";
+import { PDFDocument, PDFName, PDFString, StandardFonts } from "pdf-lib";
 
 const outDir = path.resolve(import.meta.dirname, "../fixtures");
 const outFile = path.join(outDir, "sample-paper.pdf");
@@ -53,6 +53,41 @@ y2 = drawParagraph(page2, "Scaled dot-product attention computes the dot product
   "and applies softmax to obtain weights over the values. Multi-head attention runs several attention layers in parallel.", { y: y2 });
 y2 -= 10;
 drawParagraph(page2, "The model has no recurrence and no convolution, so it can be trained with much more parallelism than recurrent models.", { y: y2 });
+
+// 第 1 页底部放一个内部跳转链接，模拟论文目录里的可点条目
+page1.drawText("Jump to Method", { x: 72, y: 470, size: 10, font });
+page1.node.addAnnot(pdf.context.register(pdf.context.obj({
+  Type: PDFName.of("Annot"),
+  Subtype: PDFName.of("Link"),
+  Rect: [72, 464, 230, 484],
+  Border: [0, 0, 0],
+  Dest: [page2.ref, PDFName.of("XYZ"), 72, 760, 0]
+})));
+
+// 第 2 页一个外部链接
+page2.drawText("https://example.com", { x: 72, y: 120, size: 10, font });
+page2.node.addAnnot(pdf.context.register(pdf.context.obj({
+  Type: PDFName.of("Annot"),
+  Subtype: PDFName.of("Link"),
+  Rect: [72, 114, 220, 132],
+  Border: [0, 0, 0],
+  A: pdf.context.obj({
+    Type: PDFName.of("Action"),
+    S: PDFName.of("URI"),
+    URI: PDFString.of("https://example.com")
+  })
+})));
+
+// 书签/大纲：阅读器「目录」抽屉的数据源
+const outlinesRef = pdf.context.nextRef();
+const outlineItemRef = pdf.context.nextRef();
+pdf.context.assign(outlinesRef, pdf.context.obj({ Type: "Outlines", First: outlineItemRef, Last: outlineItemRef, Count: 1 }));
+pdf.context.assign(outlineItemRef, pdf.context.obj({
+  Title: PDFString.of("2 Method"),
+  Parent: outlinesRef,
+  Dest: [page2.ref, PDFName.of("XYZ"), 72, 760, 0]
+}));
+pdf.catalog.set(PDFName.of("Outlines"), outlinesRef);
 
 const bytes = await pdf.save();
 await mkdir(outDir, { recursive: true });

@@ -31,6 +31,7 @@ const state = {
   translating: false,
   cancelTrans: false,
   transBlocks: [],
+  outline: [],
   streams: new WeakMap()
 };
 
@@ -253,6 +254,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
     $("docTitle").title = state.docTitle;
     state.retriever = buildRetriever(model);
     setPageIndicator(1, model.pages.length);
+    loadOutline(state.docId);
     resetPanels();
     if (persist) {
       try {
@@ -296,6 +298,10 @@ function resetPanels() {
   $("transList").innerHTML = "";
   $("exportRow").hidden = true;
   $("transProgress").hidden = true;
+  $("tocDrawer").hidden = true;
+  $("tocBtn").hidden = true;
+  $("tocList").innerHTML = "";
+  state.outline = [];
   state.transBlocks = [];
 }
 
@@ -782,6 +788,64 @@ function bindToolbar() {
 
 /* ---------------- 布局 / 拆分 ---------------- */
 
+async function loadOutline(docToken) {
+  const outline = await state.viewer.getOutline();
+  if (docToken !== state.docId) return;
+  state.outline = outline;
+  const button = $("tocBtn");
+  const list = $("tocList");
+  list.innerHTML = "";
+  if (!outline.length) {
+    button.hidden = true;
+    $("tocDrawer").hidden = true;
+    return;
+  }
+  button.hidden = false;
+  const fragment = document.createDocumentFragment();
+  for (const item of outline) {
+    if (!item.title) continue;
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "toc-item";
+    row.style.paddingLeft = `${8 + Math.min(item.depth || 0, 4) * 14}px`;
+    const title = document.createElement("span");
+    title.className = "toc-title";
+    title.textContent = item.title;
+    const page = document.createElement("span");
+    page.className = "toc-page";
+    page.textContent = item.page ? `p.${item.page}` : "";
+    row.append(title, page);
+    if (item.page) {
+      row.dataset.page = String(item.page);
+      row.addEventListener("click", () => {
+        state.viewer.goToPage(item.page);
+        highlightToc(item.page);
+      });
+    } else {
+      row.disabled = true;
+    }
+    fragment.append(row);
+  }
+  list.append(fragment);
+}
+
+function highlightToc(page) {
+  for (const item of $("tocList").querySelectorAll(".toc-item")) {
+    item.classList.toggle("active", item.dataset.page === String(page));
+  }
+}
+
+function bindToc() {
+  $("tocBtn").addEventListener("click", () => {
+    const drawer = $("tocDrawer");
+    drawer.hidden = !drawer.hidden;
+  });
+  $("tocClose").addEventListener("click", () => { $("tocDrawer").hidden = true; });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") $("tocDrawer").hidden = true;
+  });
+}
+
 function bindSplitter() {
   const splitter = $("splitter");
   const saved = Number(localStorage.getItem("apr-side-width"));
@@ -882,6 +946,7 @@ async function init() {
   bindSplitter();
   bindZoom();
   bindPageInput();
+  bindToc();
   bindQa();
   bindFull();
   bindFollowup();
@@ -904,6 +969,7 @@ async function init() {
     },
     onPageChange: (page, total) => {
       setPageIndicator(page, total);
+      highlightToc(page);
     },
     onWord: (payload) => {
       hideToolbar();

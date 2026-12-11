@@ -149,6 +149,27 @@ async function main() {
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector("#pageInput").value === "1", { timeout: 10000 });
   log("页码输入跳转通过（含 99 → 最后一页夹取）");
+
+  // 2.6 目录抽屉 + PDF 链接注解
+  await page.waitForFunction(() => document.querySelectorAll(".pdf-link").length >= 1, { timeout: 30000 });
+  await page.click("#tocBtn");
+  await page.waitForFunction(() => !document.querySelector("#tocDrawer").hidden, { timeout: 5000 });
+  await page.click('#tocList .toc-item[data-page="2"]');
+  await page.waitForFunction(() => document.querySelector("#pageInput").value === "2", { timeout: 10000 });
+  await page.click("#tocClose");
+  await page.click("#pageInput", { clickCount: 3 });
+  await page.type("#pageInput", "1");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#pageInput").value === "1", { timeout: 10000 });
+  await page.click('.pdf-link[data-page="2"]');
+  await page.waitForFunction(() => document.querySelector("#pageInput").value === "2", { timeout: 10000 });
+  const externalLinks = await page.$$eval('.pdf-link[href^="https://"]', (nodes) => nodes.length);
+  if (!externalLinks) throw new Error("外部链接注解没有渲染");
+  await page.click("#pageInput", { clickCount: 3 });
+  await page.type("#pageInput", "1");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#pageInput").value === "1", { timeout: 10000 });
+  log(`目录与链接注解通过（外部链接 ${externalLinks} 个）`);
   await page.screenshot({ path: path.join(tmpDir, "e2e-word.png") });
   screenshots.push("e2e-word.png");
 

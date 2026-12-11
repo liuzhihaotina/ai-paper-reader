@@ -74,6 +74,15 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
 
 实测 arXiv 1706.03762：15 页、标题正确、章节与正文段落可用。复杂版面（跨栏图、脚注）仍是启发式，可能断段不准——但送给模型的永远是"句子 + 段落 + 章节 + 页码"，单段误差不会毁掉回答。
 
+## 4.5 目录与链接
+
+- **书签/大纲**：`pdf.getOutline()` → 递归平铺成 `{title, page, depth}`，顶部「目录」按钮打开抽屉；点击跳到目标页并高亮当前条目。没有 `/Outlines` 的 PDF 不显示按钮。
+- **链接注解**：每页 `getAnnotations({intent:"display"})` 过滤 `subtype === "Link"`，用 `viewport.convertToViewportRectangle` 换算成 CSS 盒子，叠在文字层之上：
+  - `dest` → `pdf.getDestination/getPageIndex` 解析页码，阅读器内跳转；
+  - `url/unsafeUrl` → 只允许 http(s)，`chrome.tabs.create` 打开；
+  - 链接层 `pointer-events: none`，只有 `.pdf-link` 自己接收点击，避免挡住正文的双击取词。
+- 只在已渲染页面构建链接层，随懒加载逐页出现。pdf-lib 生成的测试 PDF 同时包含内部跳转、外部链接与书签，E2E 会逐项点击验证。
+
 ## 5. 三档 Prompt
 
 `src/core/context.js` 集中管理，便于做 A/B：

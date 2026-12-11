@@ -160,10 +160,105 @@ export class PdfViewer {
 
     shell.innerHTML = "";
     shell.append(canvas, textLayer);
+    const linkLayer = await this.buildLinkLayer(page, viewport);
+    if (linkLayer) shell.append(linkLayer);
     const label = document.createElement("span");
     label.className = "page-no";
     label.textContent = String(pageNo);
     shell.append(label);
+  }
+
+  /** PDF 链接注解：目录条目、参考文献、DOI 等。内部跳转不离开阅读器。 */
+  async buildLinkLayer(page, viewport) {
+    let annotations = [];
+    try {
+      annotations = await page.getAnnotations({ intent: "display" });
+    } catch {
+      return null;
+    }
+    const links = (annotations || []).filter((ann) =>
+      ann?.subtype === "Link" && Array.isArray(ann.rect) && ann.rect.length === 4
+    );
+    if (!links.length) return null;
+
+    const layer = document.createElement("div");
+    layer.className = "linkLayer";
+    for (const ann of links) {
+      const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(ann.rect);
+      const left = Math.min(x1, x2);
+      const top = Math.min(y1, y2);
+      const width = Math.abs(x2 - x1);
+      const height = Math.abs(y2 - y1);
+      if (width < 1 || height < 1) continue;
+
+      const url = String(ann.url || ann.unsafeUrl || "").replace(/^\/(https?:\/\/)/i, "$1");
+      const element = document.createElement("a");
+      element.className = "pdf-link";
+      if (/^https?:/i.test(url)) {
+        element.href = url;
+        element.target = "_blank";
+        element.rel = "noopener noreferrer";
+        element.title = url;
+        element.addEventListener("click", (event) => {
+          event.preventDefault();
+          chrome.tabs.create({ url });
+        });
+      } else if (ann.dest) {
+        const targetPage = await this.resolveDestPage(ann.dest);
+        if (!targetPage) continue;
+        element.href = "#";
+        element.dataset.page = String(targetPage);
+        element.title = `跳转到第 ${targetPage} 页`;
+        element.addEventListener("click", (event) => {
+          event.preventDefault();
+          this.goToPage(targetPage);
+        });
+      } else {
+        continue;
+      }
+      element.style.left = `${left}px`;
+      element.style.top = `${top}px`;
+      element.style.width = `${width}px`;
+      element.style.height = `${height}px`;
+      layer.append(element);
+    }
+    return layer.childElementCount ? layer : null;
+  }
+
+  async resolveDestPage(dest) {
+    try {
+      let explicit = dest;
+      if (typeof dest === "string") explicit = await this.pdf.getDestination(dest);
+      if (!Array.isArray(explicit) || !explicit.length) return null;
+      const ref = explicit[0];
+      const index = typeof ref === "number" ? ref : await this.pdf.getPageIndex(ref);
+      const page = Number(index) + 1;
+      return page >= 1 && page <= this.pdf.numPages ? page : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 书签/大纲 → 扁平列表（带层级与页码）。 */
+  async getOutline() {
+    if (!this.pdf) return [];
+    let outline = [];
+    try {
+      outline = await this.pdf.getOutline();
+    } catch {
+      return [];
+    }
+    return this.flattenOutline(outline || [], 0);
+  }
+
+  async flattenOutline(items, depth) {
+    const out = [];
+    for (const item of items) {
+      const page = item?.dest ? await this.resolveDestPage(item.dest) : null;
+      out.push({ title: item?.title || "", page, depth });
+      if (item?.items?.length) out.push(...await this.flattenOutline(item.items, depth + 1));
+    }
+    return out;
   }
 
   bindSelection() {

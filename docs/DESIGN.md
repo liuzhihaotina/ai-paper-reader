@@ -107,6 +107,7 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
 - **单元**（31 个）：分句/缩写、分词、行聚类、双栏顺序、段落合并、标题/摘要、切块、BM25、三家 Provider 的请求与 SSE、Prompt 上下文、翻译编号解析、设置夹取、IndexedDB、导出、URL 归一。
 - **E2E**：Chrome for Testing + 本地假模型（OpenAI 兼容 SSE）。真实链路：加载扩展 → 上传 PDF → 双击取词（断言 Prompt 含句子/段落/页码）→ 问答（断言检索片段与引用）→ 全文翻译（断言译文与导出按钮）→ `?url=` 在线 PDF。截图在 `tests/.tmp/`，跑通版本存 `docs/assets/`。
 - 为什么用 Chrome for Testing：品牌 Chrome 137+ 移除了 `--load-extension`，headless 无法加载未打包扩展。
+- 额外做过一次真实链路验证（不入库、不写死密钥）：DeepSeek `deepseek-chat` 流式取词 0.8s 返回；中文提问走 Ark `doubao-embedding-vision-251215` 向量检索，3 个段落入缓存，回答带 `p.1 / p.2` 引用。
 
 ## 9. 风险与后续
 

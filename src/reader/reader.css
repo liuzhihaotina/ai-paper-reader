@@ -459,6 +459,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-size: 12px; padding: 5px 9px; border-radius: 6px;
 }
 .sel-toolbar button:hover { background: rgba(255,255,255,.14); }
+.sel-toolbar .sel-close {
+  margin-left: 2px;
+  padding: 5px 8px;
+  color: #c7d0da;
+  border-left: 1px solid rgba(255,255,255,.16);
+  border-radius: 0 6px 6px 0;
+}
+.sel-toolbar .sel-close:hover { background: rgba(255,255,255,.12); color: #fff; }
 
 .toast {
   position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);

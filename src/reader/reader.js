@@ -756,14 +756,24 @@ function hideToolbar() {
 
 function bindToolbar() {
   $("selToolbar").addEventListener("click", (event) => {
+    if (event.target.closest("[data-close]")) {
+      hideToolbar();
+      return;
+    }
     const button = event.target.closest("button[data-action]");
-    if (!button || !toolbarPayload) return;
+    if (!button) {
+      // 点浮条空白处也收起，避免挡住正文
+      hideToolbar();
+      return;
+    }
+    if (!toolbarPayload) return;
     runSelection(button.dataset.action, toolbarPayload);
   });
-  document.addEventListener("mousedown", (event) => {
-    if ($("selToolbar").contains(event.target)) return;
+  // pointerdown 比 mousedown 更早、也覆盖触控板轻点；点正文空白处立即收起。
+  document.addEventListener("pointerdown", (event) => {
+    if ($("selToolbar").hidden || $("selToolbar").contains(event.target)) return;
     hideToolbar();
-  });
+  }, true);
   window.addEventListener("scroll", hideToolbar, { passive: true, capture: true });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") hideToolbar();

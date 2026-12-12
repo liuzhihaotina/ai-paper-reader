@@ -104,6 +104,7 @@ async function runChat(message, controller, port) {
       post(port, { type: "error", id, message: "还没有配置模型接口，请在侧栏「设置」里填写 Base URL 与模型名。" });
       return;
     }
+    for (let attempt = 0; ; attempt += 1) {
     const request = buildChatRequest({
       kind: endpoint.kind,
       baseUrl: endpoint.baseUrl,
@@ -127,6 +128,14 @@ async function runChat(message, controller, port) {
       try {
         detail = extractError(JSON.parse(text), detail);
       } catch { /* 保留原始文本 */ }
+      // 手动认定聊天能识图但实际不吃图：400/视觉类报错时回落视觉模型，并纠正结论
+      const backup = visionCustom(settings);
+      if (message.target === "vision" && endpoint.source === "chat" && attempt === 0 && backup &&
+          (response.status === 400 || looksLikeVisionError(text))) {
+        await learnVision(port, { chatCanSee: false, chatVisionFailed: true });
+        endpoint = backup;
+        continue;
+      }
       post(port, { type: "error", id, message: `HTTP ${response.status}：${detail || "请求失败"}` });
       return;
     }
@@ -170,6 +179,8 @@ async function runChat(message, controller, port) {
       });
     }
     post(port, { type: "done", id, text: full });
+    return;
+    }
   } catch (error) {
     if (error?.name === "AbortError") {
       post(port, { type: "done", id, text: "", aborted: true });

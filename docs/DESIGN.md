@@ -138,7 +138,7 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
 
 ## 8.7 视觉路由：独立接口 + 自动探测回落（2026-12-11 深夜）
 
-- **独立视觉接口**：`visionBaseUrl/visionApiKey/visionKind` 留空回落聊天配置；`visionCustom()` 产出目标。聊天与视觉可以是不同厂商。
+- **优先级（用户确认的语义）**：聊天模型始终优先；视觉模型只是"聊天不会识图"时的备用。`visionBaseUrl/visionApiKey/visionKind` 留空回落聊天配置；聊天与视觉可以是不同厂商。手动勾选"聊天支持识图"但实际 400/视觉类报错时，也会回落视觉并纠正结论（runChat 重试一次）。
 - **自动探测**：`resolveVision()` 在 SW 里决策——`chatCanSee` 已确认→聊天；`chatVisionFailed` 已确认→视觉；未知→用 `probeMessages()`（16×16 纯红 PNG + "What color…"，maxTokens 24）非流式试聊天：
   - HTTP 400 或报错含 image/vision/多模态 → 不会识图；
   - 200 但回答命中拒答模式（cannot/无法/看不到…）→ 不会识图；

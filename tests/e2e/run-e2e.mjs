@@ -346,6 +346,23 @@ async function main() {
   const learnedOk = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
   if (learnedOk.chatCanSee !== true) throw new Error("探测成功结论没有写回设置");
   log("自动探测成功 → 直接用聊天模型通过");
+
+  // 4.9 手动勾选错误：chatCanSee=true 但聊天不吃图 → 400 回落视觉并纠正结论
+  await page.evaluate(async ({ visionUrl }) => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, visionModel: "mock-vision", visionBaseUrl: visionUrl, visionApiKey: "vision-key", chatCanSee: true, chatVisionFailed: false } });
+  }, { visionUrl: visionMock.baseUrl });
+  mock.setVision(false);
+  await page.click("#cropBtn");
+  const paneBox4 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox4.x + 100, paneBox4.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(paneBox4.x + 340, paneBox4.y + 280, { steps: 6 });
+  await page.mouse.up();
+  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
+  const corrected = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
+  if (corrected.chatVisionFailed !== true || corrected.chatCanSee !== false) throw new Error("手动勾选错误后结论没有纠正");
+  log("手动勾选错误 → 400 回落视觉并纠正结论通过");
   await page.screenshot({ path: path.join(tmpDir, "e2e-translate.png") });
   screenshots.push("e2e-translate.png");
 

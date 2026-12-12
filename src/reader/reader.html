@@ -195,12 +195,12 @@
             <p class="muted small" id="visionLearnStatus">默认自动：视觉请求先让聊天模型试，发现不会识图自动改用下面的视觉模型，并记住结论。</p>
             <button class="link-btn" type="button" id="visionReprobe">重新探测聊天模型识图能力</button>
             <label class="field">
-              <span>视觉模型（可选；填了则优先用它，留空且勾选上面选项时用聊天模型）</span>
+              <span>视觉模型（备用：聊天模型不会识图时自动改用；留空则没有备用）</span>
               <input id="visionModelInput" placeholder="qwen3-vl-plus" autocomplete="off">
             </label>
             <details class="advanced">
               <summary>视觉接口单独配置（可选）</summary>
-              <p class="muted">留空则复用聊天的 Base URL / Key / 协议；适合聊天用文本模型、识图用另一家的情况。</p>
+              <p class="muted">留空则复用聊天的 Base URL / Key / 协议。路由顺序：聊天模型优先 → 探测/报错发现不会识图 → 才用这里的视觉模型。</p>
               <label class="field">
                 <span>协议</span>
                 <select id="visionKindSelect">

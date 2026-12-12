@@ -143,7 +143,8 @@ async function runChat(message, controller, port) {
         endpoint = { ...endpoint, kind: flipKind(endpoint.kind) };
         continue;
       }
-      post(port, { type: "error", id, message: `HTTP ${response.status}：${detail || "请求失败"}` });
+      const where = (() => { try { const u = new URL(request.url); return `${u.host}${u.pathname}`; } catch { return request.url; } })();
+      post(port, { type: "error", id, message: `HTTP ${response.status}：${detail || "请求失败"}（${where}）` });
       return;
     }
 

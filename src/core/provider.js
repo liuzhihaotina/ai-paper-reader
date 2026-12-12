@@ -51,7 +51,9 @@ function trimBase(baseUrl) {
 }
 
 export function chatUrl({ kind, baseUrl, model, stream = false }) {
-  const base = trimBase(baseUrl);
+  let base = trimBase(baseUrl);
+  // 百炼 workspace 主机必须走 /compatible-mode/v1，漏写时自动补
+  if (/maas\.aliyuncs\.com/i.test(base) && !/\/compatible-mode/.test(base)) base += "/compatible-mode/v1";
   if (kind === "anthropic") {
     if (/\/v1\/messages$/.test(base)) return base;
     if (/\/v1$/.test(base)) return `${base}/messages`;

@@ -132,3 +132,14 @@ test("buildChatRequest 发送前兜底归一（幂等）", () => {
   const again = buildChatRequest({ kind: "openai", baseUrl: "https://x/v1", apiKey: "k", model: "m", messages: req.body.messages });
   assert.equal(again.body.messages[0].content[0].image_url.url, "data:image/png;base64,QUJD");
 });
+
+test("百炼 maas 主机自动补 compatible-mode 路径", () => {
+  assert.equal(
+    chatUrl({ kind: "openai", baseUrl: "https://ws-x.cn-beijing.maas.aliyuncs.com", model: "m" }),
+    "https://ws-x.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
+  );
+  assert.equal(
+    chatUrl({ kind: "openai", baseUrl: "https://ws-x.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", model: "m" }),
+    "https://ws-x.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
+  );
+});

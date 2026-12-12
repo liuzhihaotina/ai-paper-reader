@@ -63,13 +63,15 @@ const SELECTION_TASKS = {
 export function selectionMessages({ action = "explain", text, paper, page, section, paragraph, pure = false }) {
   const task = SELECTION_TASKS[action] || SELECTION_TASKS.explain;
   const system = pure
-    ? "你是翻译器。把给定英文原文译为中文，只输出中文译文本身。硬性要求：\n- 禁止原样返回英文，禁止只给英文；模型名/缩写写成「中文（English）」，例如「变换器中的变换器（MoT-in-MoT）」；\n- 公式、变量、引用编号保留原样；\n- 不加标题、页码、前言、解释或总结。"
+    ? "你是翻译器。把给定英文原文译为中文，只输出中文译文本身。硬性要求：\n- 严格对应原文，不增译、不补全、不扩写：原文没有的词（如 replan、模块名之外的动作）绝不添加；\n- 原文是图注/面板标签/名词短语时按标签直译，不要改写成句子；\n- 译文必须含汉字（纯英文输出视为失败）；纯缩写/模型名也要给出中文说明再附英文，如 MoT-in-MoT →「嵌套式变换器（MoT-in-MoT）」；\n- 公式、变量、引用编号保留原样；\n- 不加标题、页码、前言、解释或总结。"
     : `${READER_ROLE}
 ${task}
 输出 Markdown，简洁分段，不要复述整段原文。${RICH_HINT}`;
   const context = [paperHeader(paper), `位置：第 ${page || "?"} 页${section ? ` · ${section}` : ""}`]
     .filter(Boolean).join("\n");
-  const around = paragraph && paragraph !== text ? `\n\n所在段落（供理解上下文）：${truncate(paragraph, 1600)}` : "";
+  const around = pure
+    ? (paragraph && paragraph !== text ? `\n\n上下文（仅帮助理解，禁止翻译或增补其中任何词）：\n${truncate(paragraph, 1200)}` : "")
+    : (paragraph && paragraph !== text ? `\n\n所在段落（供理解上下文）：${truncate(paragraph, 1600)}` : "");
   return [
     { role: "system", content: system },
     { role: "user", content: `${context}\n\n选中的内容：\n"""\n${truncate(text, 4000)}\n"""${around}` }

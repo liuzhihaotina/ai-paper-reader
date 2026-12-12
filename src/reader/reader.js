@@ -14,7 +14,6 @@ import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
 import { createRichRenderer } from "../core/math.js";
 import { collectPaintedText } from "../core/paint.js";
-import { sentenceAround } from "../core/text.js";
 import { volcParse } from "../core/volc-parse.js";
 import { mergeMarkdownModel } from "../core/md-model.js";
 import { sanitizeSvg, htmlSandboxDoc } from "../core/sanitize.js";
@@ -773,7 +772,15 @@ function askSelection(action) {
     paragraph: ctx.paragraph,
     pure: ctx.kind === "paint" && action === "translate"
   });
-  streamInto($("understandAnswer"), messages, { onFinish: (text) => { state.lastUnderstand = text; } });
+  const target = $("understandAnswer");
+  streamInto(target, messages, { onFinish: async (text) => {
+    state.lastUnderstand = text;
+    // 纯英文视为失败：强制中文重试一次（缩写/模型名易触发）
+    if (ctx.kind === "paint" && text && !/[\u3400-\u9fff]/.test(text)) {
+      const retry = [...messages, { role: "user", content: "上面输出没有汉字。必须输出中文译文，允许保留缩写但必须附中文说明。" }];
+      await streamInto(target, retry, { onFinish: (t2) => { state.lastUnderstand = t2 || text; } });
+    }
+  } });
 }
 
 function showModelHint(container) {
@@ -1649,13 +1656,10 @@ function bindPaint() {
     renderPaintHighlights(hits);
     const page = hits[0]?.page || 1;
     const located = state.viewer.locatePage(page, text.slice(0, 40));
-    // 只涂到缩写/单词时扩到整句，否则模型没有可译的上下文
-    const expanded = text.split(/\s+/).length <= 3 && located.paragraph
-      ? sentenceAround(located.paragraph, text.split(/\s+/)[0])
-      : text;
+    // 只译涂抹到的文字；所在段落作为参考上下文传入，避免增译
     runSelection("translate", {
       kind: "paint",
-      text: expanded,
+      text,
       page,
       section: located.section || "",
       paragraph: located.paragraph || text,

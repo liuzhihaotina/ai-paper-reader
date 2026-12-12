@@ -1511,7 +1511,6 @@ function runVision({ page, image, dataUrl }) {
   $("ctxThumb").hidden = false;
   setChips([
     { label: "解读", action: "interpret", title: "结构化全面解读：判类型→逐块讲→支撑论点/局限", onClick: () => askVision("interpret") },
-    { label: "解释", action: "explain", title: "大白话浅释：一句话结论+最多3要点", onClick: () => askVision("explain") },
     { label: "翻译图中文字", action: "translate", onClick: () => askVision("translate") },
     { label: "审稿视角", action: "critique", onClick: () => askVision("critique") },
     { label: "结合图发问", action: "ask", title: "带着这张图去问答页追问", onClick: () => focusFollowup() }

@@ -1,6 +1,6 @@
 /** 聊天模型识图能力探测：一张 16x16 纯红图 + 一句话问题。 */
 
-export const PROBE_PNG_BASE64 =
+const PROBE_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII=";
 
 export function probeMessages() {

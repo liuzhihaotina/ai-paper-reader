@@ -124,3 +124,21 @@ test("arxivIdOf / basenameOf 归一", () => {
   assert.equal(basenameOf("https://arxiv.org/pdf/2612.00978v7"), "2612.00978v7");
   assert.equal(basenameOf("not a url"), "");
 });
+
+test("deleteDocCascade 清理译文/OCR/向量/问答", async () => {
+  resetDbForTests();
+  const { putDoc, deleteDocCascade, putTranslation, putVector, putChat, getDoc, getTranslation, getVector, getChat } = await import("../src/core/db.js");
+  await putDoc({ id: "d9", title: "T", createdAt: 1, bytes: new ArrayBuffer(2) });
+  await putTranslation("t:d9:zh:aaa", "译文");
+  await putTranslation("ocr:d9:3:bbb", "OCR");
+  await putTranslation("t:other:zh:ccc", "别人的");
+  await putVector("d9:model:hash", [0.1]);
+  await putChat("d9", [{ question: "q", answer: "a", chunks: [] }]);
+  await deleteDocCascade("d9");
+  assert.equal(await getDoc("d9"), undefined);
+  assert.equal(await getTranslation("t:d9:zh:aaa"), "");
+  assert.equal(await getTranslation("ocr:d9:3:bbb"), "");
+  assert.equal(await getVector("d9:model:hash"), null);
+  assert.deepEqual(await getChat("d9"), []);
+  assert.equal(await getTranslation("t:other:zh:ccc"), "别人的");
+});

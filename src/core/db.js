@@ -90,6 +90,22 @@ export async function deleteDoc(id) {
   return tx(db, STORES.docs, "readwrite", (store) => store.delete(id));
 }
 
+/** 删除论文并级联清理其译文/OCR/向量/问答，避免孤儿缓存无限累积。 */
+export async function deleteDocCascade(id) {
+  const db = await openDb();
+  const [trans, vectors] = await Promise.all([
+    tx(db, STORES.translations, "readonly", (store) => store.getAll()),
+    tx(db, STORES.vectors, "readonly", (store) => store.getAll())
+  ]);
+  const transKeys = (trans || []).filter((row) => String(row.key).startsWith(`t:${id}:`) || String(row.key).startsWith(`ocr:${id}:`)).map((row) => row.key);
+  const vectorKeys = (vectors || []).filter((row) => String(row.key).startsWith(`${id}:`)).map((row) => row.key);
+  for (const key of transKeys) await tx(db, STORES.translations, "readwrite", (store) => store.delete(key));
+  for (const key of vectorKeys) await tx(db, STORES.vectors, "readwrite", (store) => store.delete(key));
+  await deleteChat(id);
+  await deleteDoc(id);
+  return { translations: transKeys.length, vectors: vectorKeys.length };
+}
+
 export async function getTranslation(key) {
   const db = await openDb();
   const row = await tx(db, STORES.translations, "readonly", (store) => store.get(key));

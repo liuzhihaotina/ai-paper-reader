@@ -4,8 +4,6 @@ import { chunksToContext } from "./chunker.js";
 import { TOOLS_HINT } from "./tools.js";
 import { truncate } from "./text.js";
 
-export const ANSWER_LANG = "中文";
-
 const READER_ROLE = "你是严谨的学术论文阅读助手，服务对象是中文读者。只依据给出的论文内容回答；不确定时明确说不确定，不要编造。";
 
 function paperHeader(paper = {}) {

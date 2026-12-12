@@ -53,7 +53,6 @@ const state = {
   lastOpts: new WeakMap(),
   lastText: new WeakMap(),
   autoRounds: new WeakMap(),
-  recreateRetries: new WeakMap(),
   paintMode: false,
   paintHl: [],
   scannedPages: [],
@@ -61,7 +60,8 @@ const state = {
   ocrCancel: false,
   cropMode: false,
   scopeOptions: [],
-  streams: new WeakMap()
+  streams: new WeakMap(),
+  controllers: new Set()
 };
 
 /* ---------------- 基础 UI ---------------- */
@@ -111,6 +111,7 @@ async function streamInto(container, messages, { onFinish, model, target, baseTe
   previous?.abort();
   const controller = new AbortController();
   state.streams.set(container, controller);
+  state.controllers.add(controller);
 
   container.classList.add("streaming");
   container.innerHTML = baseText ? renderRich(baseText) : "";
@@ -159,6 +160,7 @@ async function streamInto(container, messages, { onFinish, model, target, baseTe
     return "";
   } finally {
     container.classList.remove("streaming");
+    state.controllers.delete(controller);
     if (state.streams.get(container) === controller) state.streams.delete(container);
     toggleStopButtons();
   }
@@ -228,6 +230,7 @@ async function runRich(container, messages, { target, tools, onFinish, baseText 
   state.streams.get(container)?.abort();
   const controller = new AbortController();
   state.streams.set(container, controller);
+  state.controllers.add(controller);
   container.classList.add("streaming");
   if (!auto) state.autoRounds.set(container, 0);
   toggleStopButtons();
@@ -281,6 +284,17 @@ function toolsFor(target) {
     ? (visionTarget(state.settings)?.kind || "openai")
     : effectiveKind(state.settings.kind, state.settings.baseUrl);
   return kind === "openai" ? PAPER_TOOLS : null;
+}
+
+/** 中断所有在途生成（换论文/重置时用，避免旧答案串到新论文）。 */
+function abortAllStreams() {
+  for (const controller of state.controllers) {
+    try { controller.abort(); } catch { /* ignore */ }
+  }
+  state.controllers.clear();
+  state.streams = new WeakMap();
+  state.qaAnswerEl = null;
+  toggleStopButtons();
 }
 
 /** 哪个容器正在流式生成，就亮哪个「停止」。 */
@@ -499,7 +513,7 @@ async function openFile(file) {
 
 async function openBytes(bytes, { docId = "", fileName = "", persist = true, source = "" } = {}) {
   state.docId = docId || await contentId(bytes);
-  state.docSource = source || state.docSource || "";
+  state.docSource = source || "";
   state.docTitle = fileName || "未命名论文";
   $("docTitle").textContent = "解析中…";
   showDocument(true);
@@ -564,6 +578,11 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true, sou
 }
 
 function resetPanels() {
+  abortAllStreams();
+  state.qaBusy = false;
+  state.translating = false;
+  state.cancelTrans = false;
+  $("cancelTrans").hidden = true;
   $("ctxCard").hidden = true;
   $("ctxEmpty").hidden = false;
   $("understandAnswer").textContent = "";
@@ -646,10 +665,13 @@ async function openUrl(raw) {
   }
   const cachedId = await findBySource(url).catch(() => null);
   if (cachedId) {
-    toast("命中 D 盘/本地缓存，免下载打开");
-    setSource(cachedId, url).catch(() => {});
-    await loadRecent(cachedId);
-    return;
+    const cachedDoc = await getDoc(cachedId).catch(() => null);
+    if (cachedDoc?.bytes) {
+      toast("命中 D 盘/本地缓存，免下载打开");
+      setSource(cachedId, url).catch(() => {});
+      await loadRecent(cachedId);
+      return;
+    }
   }
   toast("正在下载 PDF…", 4000);
   $("docTitle").textContent = "下载中…";
@@ -1497,7 +1519,7 @@ function exitCrop() {
 
 /** 火山内容理解增强：markdown 顺序/章节/公式 + 页码回填；缓存按 docId。 */
 async function enhanceWithVolc(bytes, model) {
-  const cacheKey = `volc:${state.docId}`;
+  const cacheKey = `volc:${state.docId}:${hashString(state.settings.volcBaseUrl || "")}`;
   let md = await getTranslation(cacheKey).catch(() => "");
   if (!md) {
     try {
@@ -1748,8 +1770,9 @@ function runVision({ page, image, dataUrl }) {
 }
 
 function visionCacheKey(ctx, action) {
-  const model = visionTarget(state.settings)?.model || state.settings.model;
-  return `v:${state.docId}:${hashString(ctx.image.base64)}:${action}:${model}`;
+  const target = visionTarget(state.settings);
+  const stamp = `${target?.model || state.settings.model}|${target?.baseUrl || ""}`;
+  return `v:${state.docId}:${hashString(ctx.image.base64)}:${action}:${hashString(stamp)}`;
 }
 
 async function askVision(action, force = false) {
@@ -1798,15 +1821,17 @@ async function refreshFsUi() {
     ? `目录：${state.fs.name} · 主存储：${currentMode() === "disk" ? "磁盘（IndexedDB 仅句柄）" : "浏览器 IndexedDB（磁盘为镜像）"}${state.fs.lastError ? ` · 上次写入失败：${state.fs.lastError}` : ""}`
     : saved ? "已选目录但未授权，点「授权目录」" : "未选择目录（缓存仅在浏览器 IndexedDB）";
   $("fsMigrate").hidden = !state.fs.ready;
-  $("fsMergeDup").hidden = !state.fs.ready && currentMode() !== "idb";
+  $("fsMergeDup").hidden = !(state.fs.ready || currentMode() === "idb");
   $("fsRegrant").hidden = state.fs.ready || !saved;
   $("fsSyncAll").hidden = !state.fs.ready;
   $("fsForget").hidden = !saved;
 }
 
-async function collectPaper(docId, model) {
+async function collectPaper(docId, modelArg) {
   const doc = await getDoc(docId);
   if (!doc) return null;
+  // 非当前论文时没有 model：回落到磁盘/缓存里已保存的段落模型
+  const model = modelArg || await getModel(docId).catch(() => null);
   const rows = await listTranslationsByDoc(docId);
   const byKey = new Map(rows.map((row) => [row.key, row.text]));
   const paragraphs = (model?.paragraphs || []).filter((p) => !p.heading);
@@ -1836,13 +1861,14 @@ async function collectPaper(docId, model) {
 async function updateFsIndex() {
   if (!state.fs.ready) return;
   const docs = await listDocs();
+  const vocab = await listVocab().catch(() => []);
   const entries = [];
   for (const doc of docs) {
     entries.push(indexEntry(doc, {
       translations: (await listTranslationsByDoc(doc.id)).length,
       ocr: (await listOcrByDoc(doc.id)).length,
       qa: (await getChat(doc.id)).length,
-      vocab: (await listVocab()).filter((item) => item.title === doc.title).length
+      vocab: vocab.filter((item) => item.title === doc.title).length
     }));
   }
   await state.fs.syncIndex(entries);
@@ -1851,7 +1877,7 @@ async function updateFsIndex() {
 async function syncPaperNow(docId, model) {
   if (!state.fs.ready) return;
   const payload = await collectPaper(docId, model || (docId === state.docId ? state.model : null));
-  if (!payload?.model) return;
+  if (!payload?.model) { console.warn("知识库: 缺少段落模型，跳过镜像", docId); return; }
   await state.fs.syncPaper(payload);
   await updateFsIndex();
   refreshFsUi();
@@ -1874,7 +1900,13 @@ async function syncAllPapers() {
     toast(`同步 ${i + 1}/${docs.length}：${doc.title}`, 2000);
     let model = doc.id === state.docId ? state.model : null;
     if (!model && doc.bytes) {
-      const pdf = await getDocument({ data: doc.bytes.slice(0) }).promise;
+      const pdf = await getDocument({
+        data: doc.bytes.slice(0),
+        cMapUrl: chrome.runtime.getURL("vendor/pdfjs/cmaps/"),
+        cMapPacked: true,
+        standardFontDataUrl: chrome.runtime.getURL("vendor/pdfjs/standard_fonts/"),
+        isEvalSupported: false
+      }).promise;
       const inputs = [];
       for (let n = 1; n <= pdf.numPages; n += 1) {
         const page = await pdf.getPage(n);

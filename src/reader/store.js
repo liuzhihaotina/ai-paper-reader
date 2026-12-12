@@ -401,10 +401,7 @@ export async function migrateIdbToDisk({ clearIdb = true } = {}) {
 export async function pruneIdb(keep = 30) {
   const docs = await idb.listDocs();
   const old = docs.slice(keep);
-  for (const doc of old) {
-    await idb.deleteDoc(doc.id);
-    await idb.deleteChat(doc.id);
-  }
+  for (const doc of old) await idb.deleteDocCascade(doc.id);
   return old.length;
 }
 

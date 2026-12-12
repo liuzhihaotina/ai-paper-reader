@@ -14,7 +14,7 @@ export function normalizeSpace(value) {
     .trim();
 }
 
-export function hasCjk(value) {
+function hasCjk(value) {
   return CJK_RE.test(String(value ?? ""));
 }
 
@@ -122,6 +122,6 @@ export function stem(word) {
   return w;
 }
 
-export function tokenSet(value) {
+function tokenSet(value) {
   return tokenize(value).map(stem);
 }

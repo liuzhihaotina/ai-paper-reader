@@ -60,6 +60,22 @@
 | Zotero / 生词本 Anki 导出 | ⏳ | | CSV 已可手动转 |
 | 桌面应用 / 非 Chrome 形态 | ❌ | | 用户明确排除 |
 
+## 2026-12-12 整理与缺陷修复（体检批）
+
+| 缺陷 | 性质 | 修法 |
+| --- | --- | --- |
+| `state.docSource` 跨论文泄漏 | 状态污染：先看在线论文再开本地文件，会继承旧 source，缓存匹配误命中 | 打开时重置为 `source \|\| ""` |
+| 删除/淘汰论文不清理译文/向量/OCR | 存储泄漏：IDB 里译文与向量永久累积 | 新增 `deleteDocCascade`（按前缀清 t:/ocr:/向量/问答），`pruneIdb` 改走级联 |
+| 知识库 markdown 镜像静默缺失 | 功能失效：`syncPaperNow` 需要 model，`scheduleSync` 常拿不到 → 直接 return，只写结构化文件 | `collectPaper` 回落读取已存 `paragraphs.json`；跳过时打日志 |
+| 换论文时在途生成串台 | 竞态：旧流继续写入已清空的容器 | `state.controllers` 登记所有 AbortController，`resetPanels` 调 `abortAllStreams` 并重置 qaBusy/translating |
+| `?url=` 缓存命中但无 bytes 时不回退下载 | 假成功 | 命中前校验 `doc.bytes`，缺失则继续下载 |
+| `syncAllPapers` 重解析缺 cMap/字体参数 | 部分 PDF 解析失败 | 补 cMapUrl/standardFontDataUrl/isEvalSupported |
+| 视觉/火山缓存键未含 provider | 换 baseUrl 后命中旧结果 | 缓存键加入 baseUrl（视觉 stamp、火山 baseUrl hash） |
+| `updateFsIndex` 每篇都全量 listVocab | O(n²) 磁盘/IDB 读 | vocab 只取一次再分组 |
+| 死代码 | 维护噪音 | 删 `recreateRetries`、`.recreate-img`、`ANSWER_LANG`、无引用导出 |
+
+验证：76 单测 + E2E 双模式（含新增「级联删除」单测与「换论文中止在途生成」E2E）全过。
+
 ## 下一步
 
 1. 术语表 / 全文翻译一致性约束。

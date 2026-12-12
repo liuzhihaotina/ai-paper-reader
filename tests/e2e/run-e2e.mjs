@@ -743,6 +743,18 @@ async function main() {
   await volcPage.close();
   log("火山内容理解增强解析通过");
 
+  // 4.24 换论文中止在途生成，旧答案不串到新论文
+  await page.click('.tab[data-tab="qa"]');
+  await page.type("#qaInput", "FETCH slow answer please");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#stopQa") && !document.querySelector("#stopQa").hidden, { timeout: 15000 });
+  await (await page.$("#fileInput")).uploadFile(pdfPath);
+  await page.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  await new Promise((r) => setTimeout(r, 800));
+  const stale = await page.$eval("#qaMessages", (n) => n.textContent);
+  if (/RELATED-INFO|AI 正在|AI 调用/.test(stale)) throw new Error("旧生成串到了新论文");
+  log("换论文中止在途生成通过");
+
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();
   online.on("pageerror", (error) => pageErrors.push(`online: ${error.message}`));

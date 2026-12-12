@@ -641,6 +641,24 @@ async function main() {
   mock.setMaxCap(0);
   log("放开上限自动探顶 + 记住模型上限通过");
 
+  // 4.19 结合图发问：追问带框选图进问答
+  await page.click('.tab[data-tab="understand"]');
+  await page.click("#followupInput", { clickCount: 3 });
+  await page.type("#followupInput", "这张图里哪个子图支撑 scaling 结论？");
+  await page.click("#followupForm button[type=submit]");
+  await page.waitForFunction(() => {
+    const nodes = [...document.querySelectorAll(".qa-a .answer")];
+    const t = nodes.length ? nodes[nodes.length - 1].textContent.trim() : "";
+    return t.length > 10 && !/AI 正在|AI 调用|继续推理/.test(t);
+  }, { timeout: 60000 });
+  const imgQ = mock.requests.find((r) => (r.body.messages || []).some((m) =>
+    Array.isArray(m.content) && m.content.some((p) => p.type === "image_url") &&
+    m.content.some((p) => typeof p.text === "string" && /哪个子图支撑/.test(p.text))));
+  if (!imgQ) throw new Error("结合图发问没有把图和问题一起发送");
+  const thumb = await page.$(".qa-turn .qa-thumb");
+  if (!thumb) throw new Error("问答里没有框选图缩略图");
+  log("结合图发问通过");
+
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();
   online.on("pageerror", (error) => pageErrors.push(`online: ${error.message}`));

@@ -36,6 +36,7 @@
 | 截断自动续写+合并重渲染 | ✅ | E2E+真机 | 默认自动续写≤3轮；续写用原始文本合并整体重渲染(跨表格截断不坏)；真机 1024 上限强制截断→自动续出 51 KaTeX 完整答案 |
 | 上限放开自动探顶 | ✅ | E2E+真机 | maxTokens=0 从 32000 折半探模型上限并记住(modelCaps)；真机 DeepSeek 探到 8192 完整输出 |
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
+| 解读/解释语义区分 + 结合图发问 | ✅ | E2E | 解读=结构化深读, 解释=大白话≤3要点; 追问带框选图+全文工具进问答页(缩略图); chips 带 tooltip |
 | 框选讲图 + 图文并茂渲染 | ✅ | E2E+真机 | 解读动作默认(自动判图/公式/表格)；SVG 消毒内联、HTML 沙箱 iframe、表格/KaTeX；真机 Figure 5 与式(1) 均正常 |
 | 回答公式 KaTeX 渲染 | ✅ | E2E+真机 | 先抽数学占位再 markdown 再回填，下标不被当斜体；代码围栏豁免；真机 35 个 KaTeX 节点 |
 | 知识库目录镜像（D 盘每篇子文件夹） | ✅ | E2E+真机 | File System Access；meta/paragraphs/translations/ocr/qa/vocab/overview + 根 index.json；真机 Kairos qa=1 trans=19 落盘 |
@@ -62,6 +63,7 @@
 - 2026-12-11 浮条加 ✕；点空白改 pointerdown（b2d0671）；修复 [hidden] 被 display:flex 覆盖导致浮条关不掉（9597584）。
 - 2026-12-11 页码改输入框回车跳转，越界夹取（15a8674）。
 - 2026-12-11 目录抽屉 + PDF 链接注解层（内部跳页/外部新标签）；Kairos3.2 真机验证（18a2c83）。
+- 2026-12-12 解读/解释区分+结合图发问（用户问区别+要带图发问）：vision explain 改大白话浅释(一句话结论+≤3要点, 不逐块展开)，解读保持结构化深读；chips 加 tooltip 与「结合图发问」；vision 上下文显示追问框，提交带框选图+检索片段+工具进问答页(qa-thumb 缩略图, 历史持久化不含图base64)。E2E 断言图+问题同发+缩略图存在。63 单测+双模式全过。
 - 2026-12-12 自动续写+合并重渲染（用户"继续还是覆盖/跨表格坏/为何不自动化"）：根因续写结果替换容器且 HTML 前缀+新渲染无法跨 markdown 结构。改 baseText 原始文本合并后 renderRich 整体重渲染（流式期间也合并渲染）；maybeAutoContinue 默认开≤3 轮自动续写(autoContinue 设置可关)，超限才显示手动按钮；lastText 在续写前更新防旧值。E2E 断言自动3轮+手动继续后前文保留+跨截断表格 td≥2；真机 maxTokens=1024 强制截断→自动续出 51 KaTeX+1 表完整收尾无提示。62 单测+双模式全过。
 - 2026-12-12 上限放开（用户"完全放开如何"）：max_tokens 受模型自身最大输出制约(DeepSeek 8192 等)，写死大值会 400。maxTokens=0=放开：从 modelCaps 记住值或 32000 起，遇 max_tokens/maximum/exceed 400 折半重试，成功后 rememberCap 存 chrome.storage.local.modelCaps 复用。继续生成指令收紧为"从最后字符续写不重复不重开头"（非重头生成，但输入上下文重发计输入 token）。E2E mock maxCap=4096 断言折半探顶+记住；真机 DeepSeek caps={deepseek-chat:8192} 完整无截断。62 单测。
 - 2026-12-12 输出截断（用户"基线|best 像要生成表格但没生成"）：默认 max_tokens 4096 致富讲解 finish_reason=length 截断。修：默认 8192、设置可调 256-32000；SW 三家 finish_reason/stop_reason/MAX_TOKENS 检测→done.truncated；页面 appendTruncation 提示+「继续生成」按钮（带 assistant 已输出+继续指令重跑）；toolLoop 透传 truncated。E2E mock setTruncate 断言提示+继续后 SVG 出现；真机 DeepSeek 42 KaTeX+1 SVG+1 表完整收尾无截断。62 单测。另：SVG/HTML 按内容识别(a0acd92)修无语言代码块显示源码。

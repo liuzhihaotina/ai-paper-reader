@@ -173,7 +173,9 @@ export function ocrMessages({ image }) {
 
 /** 框选区域（公式/图表）→ 多模态解释。 */
 export function visionMessages({ action = "interpret", image, paper, page, section, chunks = [] }) {
-  const task = SELECTION_TASKS[action] || SELECTION_TASKS.interpret;
+  const task = action === "explain"
+    ? "用大白话解释这块内容在说什么：先一句话结论，再最多 3 个要点，面向刚入门的读者，避免术语堆砌；不要逐符号/逐子图展开（那是「解读」的职责）。"
+    : (SELECTION_TASKS[action] || SELECTION_TASKS.interpret);
   const system = `${READER_ROLE}
 用户从论文 PDF 里框选了一块区域（图、公式或排版复杂的段落），截图附在消息里。
 ${task}

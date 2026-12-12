@@ -661,6 +661,7 @@ function setChips(items) {
     button.className = "chip";
     button.type = "button";
     button.textContent = item.label;
+    if (item.title) button.title = item.title;
     button.dataset.action = item.action || "";
     button.addEventListener("click", item.onClick);
     box.append(button);
@@ -781,6 +782,11 @@ function bindFollowup() {
     if (!question || !state.ctx) return;
     $("followupInput").value = "";
     const ctx = state.ctx;
+    if (ctx.kind === "vision" && ctx.image) {
+      activateTab("qa");
+      askQuestionWithImage(question, ctx);
+      return;
+    }
     const excerpt = (ctx.kind === "word" ? ctx.sentence : ctx.text) || "";
     const prefix = `关于第 ${ctx.page} 页${ctx.section ? `「${ctx.section}」` : ""}的内容：\n"""\n${excerpt.slice(0, 900)}\n"""`;
     activateTab("qa");
@@ -869,10 +875,45 @@ async function restoreChat(docId) {
   for (const turn of turns) {
     const node = document.createElement("div");
     node.className = "qa-turn";
-    node.innerHTML = `<div class="qa-q">${escapeHtml(turn.question)}</div><div class="qa-a"><div class="answer">${renderRich(turn.answer || "")}</div></div>`;
+    node.innerHTML = `<div class="qa-q">${escapeHtml(turn.question)}${turn.image ? `<img class="qa-thumb" src="${turn.image}" alt="框选图">` : ""}</div><div class="qa-a"><div class="answer">${renderRich(turn.answer || "")}</div></div>`;
     box.append(node);
   }
   box.scrollTop = box.scrollHeight;
+}
+
+async function askQuestionWithImage(question, ctx) {
+  if (!requireModel()) return;
+  if (state.qaBusy) return toast("上一个问题还在回答中");
+  state.qaBusy = true;
+  $("qaMessages").querySelector(".empty-hint")?.remove();
+  const turn = document.createElement("div");
+  turn.className = "qa-turn";
+  turn.innerHTML = `<div class="qa-q">${escapeHtml(question)}<img class="qa-thumb" src="${ctx.dataUrl || ""}" alt="框选图"></div><div class="qa-a"><div class="answer streaming"></div></div>`;
+  $("qaMessages").append(turn);
+  const answerEl = turn.querySelector(".answer");
+  state.qaAnswerEl = answerEl;
+  const chunks = state.retriever ? await retrieve({
+    question, retriever: state.retriever, docId: state.docId, settings: state.settings, client: state.client, onStatus: () => {}
+  }).catch(() => []) : [];
+  const messages = qaMessages({ question, paper: paperMeta(), chunks, history: state.qaHistory });
+  const last = messages[messages.length - 1];
+  last.content = [
+    { type: "text", text: typeof last.content === "string" ? last.content : "" },
+    { type: "image", mime: ctx.image.mime, base64: ctx.image.base64 }
+  ];
+  try {
+    const answer = await runRich(answerEl, messages, { tools: toolsFor("vision"), target: "vision" });
+    if (answer) {
+      state.qaHistory.push({ question, answer, chunks, image: ctx.dataUrl || "" });
+      persistChat();
+    }
+  } catch (error) {
+    answerEl.innerHTML = `<p class="answer-error">${escapeHtml(error.message)}</p>`;
+  } finally {
+    state.qaBusy = false;
+    state.qaAnswerEl = null;
+    toggleStopButtons();
+  }
 }
 
 function renderCitations(chunks) {
@@ -1460,6 +1501,7 @@ function runVision({ page, image, dataUrl }) {
     action: "interpret",
     page,
     image,
+    dataUrl,
     section: state.viewer.locatePage(page, "").section || "",
     paragraph: ""
   };
@@ -1468,12 +1510,14 @@ function runVision({ page, image, dataUrl }) {
   $("ctxThumb").src = dataUrl;
   $("ctxThumb").hidden = false;
   setChips([
-    { label: "解读", action: "interpret", onClick: () => askVision("interpret") },
-    { label: "解释", action: "explain", onClick: () => askVision("explain") },
+    { label: "解读", action: "interpret", title: "结构化全面解读：判类型→逐块讲→支撑论点/局限", onClick: () => askVision("interpret") },
+    { label: "解释", action: "explain", title: "大白话浅释：一句话结论+最多3要点", onClick: () => askVision("explain") },
     { label: "翻译图中文字", action: "translate", onClick: () => askVision("translate") },
-    { label: "审稿视角", action: "critique", onClick: () => askVision("critique") }
+    { label: "审稿视角", action: "critique", onClick: () => askVision("critique") },
+    { label: "结合图发问", action: "ask", title: "带着这张图去问答页追问", onClick: () => focusFollowup() }
   ]);
-  $("followupForm").hidden = true;
+  $("followupForm").hidden = false;
+  $("followupInput").placeholder = "结合这张图追问…";
   if (!isVisionReady(state.settings)) return showModelHint($("understandAnswer"));
   askVision("interpret");
 }

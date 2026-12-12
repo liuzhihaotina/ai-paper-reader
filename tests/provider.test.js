@@ -154,3 +154,11 @@ test("openai 工具循环字段保留", () => {
   assert.equal(req.body.messages[0].tool_calls[0].id, "c1");
   assert.equal(req.body.messages[1].tool_call_id, "c1");
 });
+
+test("sanitizeSvg 容忍未闭合截断", async () => {
+  const { sanitizeSvg } = await import("../src/core/sanitize.js");
+  const out = sanitizeSvg("<svg viewBox='0 0 10 10'><rect x='1' y='1' width='2' height='2'/><text x='1' y='5'>中文");
+  assert.match(out, /<svg/);
+  assert.match(out, /<\/svg>/);
+  assert.match(out, /中文/);
+});

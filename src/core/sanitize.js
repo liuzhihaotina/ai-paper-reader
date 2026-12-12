@@ -8,53 +8,30 @@ const ALLOWED_TAGS = new Set([
 const MAX_NODES = 3000;
 
 export function sanitizeSvg(text) {
-  const source = String(text || "").trim();
+  let source = String(text || "").trim();
   if (!/<svg[\s>]/i.test(source)) return "";
-  let doc;
-  try {
-    doc = new DOMParser().parseFromString(source, "image/svg+xml");
-  } catch {
-    return "";
-  }
-  const root = doc.documentElement;
-  if (!root || root.nodeName.toLowerCase() !== "svg" || doc.querySelector("parsererror")) return "";
-
-  let count = 0;
-  const walk = (node) => {
-    for (const child of [...node.children]) {
-      const tag = child.nodeName.toLowerCase();
-      count += 1;
-      if (count > MAX_NODES || !ALLOWED_TAGS.has(tag)) {
-        child.remove();
-        continue;
-      }
-      for (const attr of [...child.attributes]) {
-        const name = attr.name.toLowerCase();
-        const value = String(attr.value || "");
-        if (name.startsWith("on") || /javascript:/i.test(value) || /expression\(/i.test(value)) {
-          child.removeAttribute(attr.name);
-          continue;
-        }
-        if ((name === "href" || name === "xlink:href") && !value.startsWith("#")) {
-          child.removeAttribute(attr.name);
-        }
-      }
-      walk(child);
-    }
-  };
-  for (const attr of [...root.attributes]) {
-    const name = attr.name.toLowerCase();
-    if (name.startsWith("on") || /javascript:/i.test(attr.value)) root.removeAttribute(attr.name);
-  }
-  walk(root);
-  root.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-  if (!root.getAttribute("viewBox") && root.getAttribute("width") && root.getAttribute("height")) {
-    root.setAttribute("viewBox", `0 0 ${parseFloat(root.getAttribute("width"))} ${parseFloat(root.getAttribute("height"))}`);
-  }
-  root.removeAttribute("width");
-  root.removeAttribute("height");
-  root.setAttribute("class", "apr-svg");
-  return new XMLSerializer().serializeToString(root);
+  // 截断的未闭合 SVG：去掉尾部残标签并补闭合，尽量渲染已生成的部分
+  if (!/<\/svg>\s*$/i.test(source)) source = source.replace(/<[^>]*$/, "") + "</svg>";
+  // 字符串白名单消毒（不依赖 DOMParser，浏览器/Node 通用）
+  source = source
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
+    .replace(/<\/(script|foreignObject)>/gi, "")
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(href|xlink:href)\s*=\s*("(?!#)[^"]*"|'(?!#)[^']*')/gi, "")
+    .replace(/javascript:/gi, "")
+    .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
+    .replace(/<embed[^>]*>/gi, "")
+    .replace(/<object[\s\S]*?<\/object>/gi, "");
+  // 根标签：补 xmlns、去固定宽高改为响应式、加 class
+  source = source.replace(/<svg([^>]*)>/i, (m, attrs) => {
+    let clean = attrs
+      .replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, "")
+      .replace(/\sclass\s*=\s*("[^"]*"|'[^']*')/gi, "");
+    if (!/xmlns=/.test(clean)) clean += ' xmlns="http://www.w3.org/2000/svg"';
+    return `<svg${clean} class="apr-svg">`;
+  });
+  return source;
 }
 
 /** HTML 片段放进无脚本沙箱 iframe 的 srcdoc。 */

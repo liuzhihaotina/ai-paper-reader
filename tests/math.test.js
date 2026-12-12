@@ -79,3 +79,9 @@ test("未闭合 svg 围栏自动闭合渲染(不显示源码)", () => {
   assert.match(html, /data-sanitized="1"/);
   assert.ok(!html.includes("```"));
 });
+
+test("未闭合裸 SVG 也渲染而非源码", () => {
+  const html = render("前文\n<svg viewBox='0 0 10 10'><rect x='1' y='1' width='2' height='2'/>");
+  assert.match(html, /data-sanitized="1"/);
+  assert.ok(!html.includes("&lt;svg"));
+});

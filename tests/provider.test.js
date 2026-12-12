@@ -121,6 +121,7 @@ test("effectiveKind 纠正主机错配 + 形状报错判定", async () => {
   assert.equal(effectiveKind("openai", "https://api.anthropic.com"), "openai");
   assert.equal(looksLikeShapeError("unknown variant `image`, expected one of `text`, `image_url`, `file`"), true);
   assert.equal(looksLikeShapeError("rate limit"), false);
+  assert.equal(looksLikeShapeError("Invalid content: tools not supported with image"), false);
   assert.equal(flipKind("openai"), "anthropic");
   assert.equal(flipKind("anthropic"), "openai");
 });

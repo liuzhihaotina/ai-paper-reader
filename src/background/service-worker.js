@@ -105,6 +105,7 @@ async function runChat(message, controller, port, retried = false) {
       post(port, { type: "error", id, message: "还没有配置模型接口，请在侧栏「设置」里填写 Base URL 与模型名。" });
       return;
     }
+    let tools = message.tools || undefined;
     for (let attempt = 0; ; attempt += 1) {
     const request = buildChatRequest({
       kind: endpoint.kind,
@@ -112,7 +113,7 @@ async function runChat(message, controller, port, retried = false) {
       apiKey: endpoint.apiKey,
       model: endpoint.model,
       messages: message.messages || [],
-      tools: message.tools || undefined,
+      tools,
       stream: message.stream !== false,
       temperature: message.temperature ?? settings.temperature,
       maxTokens: message.maxTokens || settings.maxTokens
@@ -141,6 +142,11 @@ async function runChat(message, controller, port, retried = false) {
       // 形状类报错（如 anthropic 图片块发到兼容接口 422）：换协议形状重试一次
       if (attempt < 2 && looksLikeShapeError(text)) {
         endpoint = { ...endpoint, kind: flipKind(endpoint.kind) };
+        continue;
+      }
+      // 模型不支持 tools+图片（如 DeepSeek 400）：去掉 tools 降级重试
+      if (attempt < 2 && tools?.length && response.status === 400) {
+        tools = undefined;
         continue;
       }
       const where = (() => { try { const u = new URL(request.url); return `${u.host}${u.pathname}`; } catch { return request.url; } })();

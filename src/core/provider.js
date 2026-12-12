@@ -38,7 +38,8 @@ export function effectiveKind(kind, baseUrl) {
 
 /** 形状类报错：换一种协议形状重试有望成功。 */
 export function looksLikeShapeError(message) {
-  return /(unknown variant|deserialize|invalid.*content|content.*invalid|expected one of)/i.test(String(message || ""));
+  // 只认明确的"变体/反序列化"错配；generic invalid content 不算（避免误翻协议）
+  return /(unknown variant|expected one of|deserialize)/i.test(String(message || ""));
 }
 
 /** openai ↔ anthropic 互换（gemini 归 openai）。 */

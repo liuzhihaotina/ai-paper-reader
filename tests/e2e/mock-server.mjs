@@ -11,6 +11,7 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
   let canSee = vision;
   let acceptShape = shape;
   let refuseVision = false;
+  let rejectTools = false;
   const server = http.createServer((req, res) => {
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors());
@@ -41,6 +42,11 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
       if (hasImage && canSee && wrongShape) {
         res.writeHead(422, { ...cors(), "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: { message: "Failed to deserialize the JSON body: unknown variant, expected one of `text`, `image_url`, `file`" } }));
+        return;
+      }
+      if (hasImage && rejectTools && body.tools?.length) {
+        res.writeHead(400, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Invalid content: tools not supported with image" } }));
         return;
       }
       if (hasImage && !canSee) {
@@ -108,6 +114,7 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
         setVision: (value) => { canSee = Boolean(value); },
         setShape: (value) => { acceptShape = value; },
         setRefuseVision: (value) => { refuseVision = Boolean(value); },
+        setRejectTools: (value) => { rejectTools = Boolean(value); },
         close: () => new Promise((done) => server.close(done))
       });
     });

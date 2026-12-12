@@ -574,6 +574,25 @@ async function main() {
   if (!fetchRound) throw new Error("fetch_url 工具没有执行/回喂");
   log("fetch_url 工具循环通过");
 
+  // 4.16 模型不支持 tools+图片：400 后去 tools 降级重试
+  await page.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, chatCanSee: true, chatVisionFailed: false, visionModel: "" } });
+  });
+  mock.setRejectTools(true);
+  await page.click("#cropBtn");
+  const paneBox8 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox8.x + 100, paneBox8.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(paneBox8.x + 300, paneBox8.y + 260, { steps: 6 });
+  await page.mouse.up();
+  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
+  const dropped = mock.requests.filter((r) => r.body.tools?.length && (r.body.messages || []).some((m) => Array.isArray(m.content))).length;
+  const plain = mock.requests.filter((r) => !r.body.tools && (r.body.messages || []).some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"))).length;
+  if (!dropped || !plain) throw new Error("tools 降级重试没有发生");
+  mock.setRejectTools(false);
+  log("tools+图片 400 → 去 tools 降级重试通过");
+
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();
   online.on("pageerror", (error) => pageErrors.push(`online: ${error.message}`));

@@ -1311,7 +1311,7 @@ function bindCrop() {
 function runVision({ page, image, dataUrl }) {
   state.ctx = {
     kind: "vision",
-    action: "figure",
+    action: "interpret",
     page,
     image,
     section: state.viewer.locatePage(page, "").section || "",
@@ -1322,15 +1322,14 @@ function runVision({ page, image, dataUrl }) {
   $("ctxThumb").src = dataUrl;
   $("ctxThumb").hidden = false;
   setChips([
-    { label: "讲图", action: "figure", onClick: () => askVision("figure") },
-    { label: "拆公式", action: "formula", onClick: () => askVision("formula") },
+    { label: "解读", action: "interpret", onClick: () => askVision("interpret") },
     { label: "解释", action: "explain", onClick: () => askVision("explain") },
     { label: "翻译图中文字", action: "translate", onClick: () => askVision("translate") },
     { label: "审稿视角", action: "critique", onClick: () => askVision("critique") }
   ]);
   $("followupForm").hidden = true;
   if (!isVisionReady(state.settings)) return showModelHint($("understandAnswer"));
-  askVision("figure");
+  askVision("interpret");
 }
 
 function askVision(action) {

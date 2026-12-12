@@ -50,6 +50,7 @@ const RICH_HINT = `
 - 不要输出整页 HTML 文档，只输出片段。`;
 
 const SELECTION_TASKS = {
+  interpret: "解读框选区域：先判断内容是图、公式、表格还是文字，再按对应方式讲——图：一句话说明想证明什么，按子图/坐标轴/图例/曲线逐块解释（含义、单位、趋势、关键数值）；公式：逐符号解释含义/量纲/取值，说明每项作用与为什么这样设计；表格：行列含义与关键数值对比；文字：通俗解释。混合内容分别讲。最后说明它支撑论文哪个论点、有何局限。",
   figure: "讲解这张图：先一句话说明图想证明什么；再按子图/坐标轴/图例/曲线逐块解释（含义、单位、趋势、关键数值）；最后说明它支撑了论文的哪个论点、有何局限。若图中有公式或表格一并解释。",
   translate: "把这段原文翻译成准确、通顺的中文。公式、变量名、引用编号保持原样，不要解释。",
   explain: "用中文解释这段在说什么。先给一句话结论，再拆解关键概念、假设和逻辑关系。术语保留英文原词。",
@@ -171,7 +172,7 @@ export function ocrMessages({ image }) {
 
 /** 框选区域（公式/图表）→ 多模态解释。 */
 export function visionMessages({ action = "formula", image, paper, page, section }) {
-  const task = SELECTION_TASKS[action] || SELECTION_TASKS.figure;
+  const task = SELECTION_TASKS[action] || SELECTION_TASKS.interpret;
   const system = `${READER_ROLE}
 用户从论文 PDF 里框选了一块区域（图、公式或排版复杂的段落），截图附在消息里。
 ${task}

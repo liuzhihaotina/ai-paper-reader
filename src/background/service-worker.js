@@ -183,6 +183,12 @@ async function runChat(message, controller, port) {
         }
       });
     }
+    // 流结束仍为空（多为协议形状不匹配导致增量解析不出）：换形状重试一次
+    if (!full && message.target === "vision" && attempt < 2) {
+      endpoint = { ...endpoint, kind: flipKind(endpoint.kind) };
+      post(port, { type: "restart", id });
+      continue;
+    }
     // 聊天模型 200 但拒答"看不到图"：清屏回落视觉模型重来
     const refusalBackup = visionCustom(settings);
     if (message.target === "vision" && endpoint.source === "chat" && attempt < 2 &&

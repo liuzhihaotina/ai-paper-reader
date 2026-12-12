@@ -107,7 +107,7 @@ function answerFor(body, { refuseVision = false } = {}) {
     return "We propose the Transformer based solely on attention mechanisms.\n\nScaled dot-product attention computes weights over values.";
   }
   if (hasImage && system.includes("框选")) {
-    return "图里是 scaled dot-product attention 的公式：softmax(QK^T / sqrt(d_k)) V。缩放是为了防止点积过大让 softmax 梯度消失。";
+    return "图里是 scaled dot-product attention 的公式：$$\\mathrm{Attn}(Q,K,V)=\\mathrm{softmax}\\left(\\frac{QK^{\\top}}{\\sqrt{d_k}}\\right)V$$ 行内如 $d_k$ 与 $J_H$。缩放是为了防止点积过大让 softmax 梯度消失。";
   }
   if (system.includes("学术论文翻译器")) {
     const count = (user.match(/\[\[(\d+)\]\]/g) || []).length || 1;

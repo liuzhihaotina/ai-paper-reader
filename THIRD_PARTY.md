@@ -8,6 +8,7 @@
 | --- | --- | --- | --- | --- |
 | pdfjs-dist | 4.10.38 | Apache-2.0 | PDF 渲染、文字层 | `vendor/pdfjs/pdf.min.mjs`、`pdf.worker.min.mjs`、`pdf_viewer.css`、`cmaps/`、`standard_fonts/`、`LICENSE` |
 | markdown-it | 14.1.0 | MIT | 模型输出渲染（`html:false`） | `vendor/markdown-it/markdown-it.min.js` |
+| KaTeX | 0.18.7 | MIT | 回答中 LaTeX 公式渲染 | `vendor/katex/katex.min.js`、`katex.min.css`、`fonts/`（woff2） |
 
 ## 开发依赖（node_modules，不打包）
 

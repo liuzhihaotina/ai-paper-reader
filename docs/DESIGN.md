@@ -150,6 +150,10 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
 - **真机三路径**：DeepSeek-chat 现已支持识图（探测答 Red）→直用聊天；qwen3-coder-flash 回 "I cannot see…" →回落；qwen-long 对图片 content 直接 400 →回落。回落 OCR 均 9s 级成功。
 - 设置页保留手动勾选（跳过探测）与「重新探测」按钮，自动结论透明可见。
 
+## 8.8 公式渲染（2026-12-12）
+
+模型回答含 LaTeX 时原先显示源码。`core/math.js` 的 `createRichRenderer`：**先**把 `$$…$$ / $…$ / \[…\] / \(…\)` 抽成 `@@MATHn@@` 占位（代码围栏整段豁免），**再** markdown 渲染，**最后**回填 `katex.renderToString`。顺序关键：若先 markdown，`J_H` 的下划线会被当成斜体标记破坏 TeX。KaTeX 抛错降级 `<code>`。vendor KaTeX 0.18.7（MIT，woff2 字体）。
+
 ## 9. 风险与后续
 
 - 扫描版 PDF 无文字层：需要 OCR；当前会提示"无文字层"。

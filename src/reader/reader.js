@@ -12,10 +12,12 @@ import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, isVisionReady, normalize
 import { presetById } from "../core/provider.js";
 import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
+import { createRichRenderer } from "../core/math.js";
 import { addVocab, deleteChat, deleteDoc, getChat, getDoc, getTranslation, listDocs, listVocab, putChat, putDoc, putTranslation, removeVocab } from "../core/db.js";
 
 const $ = (id) => document.getElementById(id);
 const md = window.markdownit({ html: false, linkify: true, breaks: true });
+const renderRich = createRichRenderer({ markdown: md, katex: window.katex });
 
 const state = {
   settings: normalizeSettings(DEFAULT_SETTINGS),
@@ -94,7 +96,7 @@ async function streamInto(container, messages, { onFinish, model, target } = {})
   let scheduled = false;
   const paint = () => {
     scheduled = false;
-    container.innerHTML = md.render(buffer);
+    container.innerHTML = renderRich(buffer);
   };
 
   try {
@@ -674,7 +676,7 @@ async function restoreChat(docId) {
   for (const turn of turns) {
     const node = document.createElement("div");
     node.className = "qa-turn";
-    node.innerHTML = `<div class="qa-q">${escapeHtml(turn.question)}</div><div class="qa-a"><div class="answer">${md.render(turn.answer || "")}</div></div>`;
+    node.innerHTML = `<div class="qa-q">${escapeHtml(turn.question)}</div><div class="qa-a"><div class="answer">${renderRich(turn.answer || "")}</div></div>`;
     box.append(node);
   }
   box.scrollTop = box.scrollHeight;

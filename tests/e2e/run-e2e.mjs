@@ -277,7 +277,9 @@ async function main() {
   if (!probeRequest) throw new Error("没有先探测聊天模型识图能力");
   const learned = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
   if (learned.chatVisionFailed !== true) throw new Error("探测结论没有写回设置");
-  log("框选公式 → 自动探测失败回落视觉接口通过");
+  const katexCount = await page.$$eval("#understandAnswer .katex", (nodes) => nodes.length);
+  if (katexCount < 2) throw new Error(`公式没有渲染成 KaTeX（${katexCount}）`);
+  log("框选公式 → 自动探测失败回落视觉接口通过 + KaTeX 渲染");
 
   // 4.6 扫描版 OCR：把第 1 页canvas转成纯图片 PDF，走 OCR 流程
   const pageImage = await page.evaluate(() => document.querySelector('.page[data-page="1"] canvas').toDataURL("image/png"));

@@ -330,6 +330,8 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
     state.docTitle = model.title || fileName;
     $("docTitle").textContent = state.docTitle;
     $("docTitle").title = state.docTitle;
+    // 历史/最近关闭标签/标签页标题显示论文名，而不是扩展名
+    document.title = `${state.docTitle} · AI 论文阅读助手`;
     state.retriever = buildRetriever(model);
     setCurrentDoc(state.docId);
     putModel(state.docId, model).catch(() => {});
@@ -368,6 +370,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
     console.error(error);
     showDocument(false);
     $("docTitle").textContent = "未打开论文";
+    document.title = "AI 论文阅读助手";
     toast(`打开失败：${error.message}`);
   }
 }

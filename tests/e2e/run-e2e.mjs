@@ -169,6 +169,8 @@ async function main() {
   const title = await page.$eval("#docTitle", (node) => node.textContent.trim());
   if (!/Attention Is All You Need/i.test(title)) throw new Error(`标题不对：${title}`);
   log("PDF 打开成功:", title);
+  const pageTitle = await page.title();
+  if (!pageTitle.startsWith("Attention Is All You Need")) throw new Error(`页面标题未设为论文名：${pageTitle}`);
 
   // 2. 双击取词 → 语境解释
   const wordBox = await page.evaluate(() => {

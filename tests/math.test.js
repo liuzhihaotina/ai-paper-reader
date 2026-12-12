@@ -73,3 +73,9 @@ test("字符画识别为 ascii 块", async () => {
   const html = render("```\n" + art + "\n```");
   assert.match(html, /pre class="ascii-art"/);
 });
+
+test("未闭合 svg 围栏自动闭合渲染(不显示源码)", () => {
+  const html = render("```svg\n<svg viewBox='0 0 10 10'><rect/></svg>");
+  assert.match(html, /data-sanitized="1"/);
+  assert.ok(!html.includes("```"));
+});

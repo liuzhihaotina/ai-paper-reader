@@ -50,6 +50,7 @@ const state = {
   lastOpts: new WeakMap(),
   lastText: new WeakMap(),
   autoRounds: new WeakMap(),
+  recreateRetries: new WeakMap(),
   scannedPages: [],
   ocrBusy: false,
   ocrCancel: false,
@@ -215,10 +216,10 @@ function onStatusSafe(container, status) {
 }
 
 /** 带工具循环的富回答：模型可 read_paper / fetch_url；无工具时退回流式。 */
-async function runRich(container, messages, { target, tools, onFinish, baseText = "", auto = false } = {}) {
+async function runRich(container, messages, { target, tools, onFinish, baseText = "", auto = false, maxTokens, svgOnly = false } = {}) {
   state.lastMsgs.set(container, messages);
   state.lastOpts.set(container, { target, tools, onFinish });
-  if (!tools) return streamInto(container, messages, { target, onFinish, baseText, auto });
+  if (!tools && !svgOnly) return streamInto(container, messages, { target, onFinish, baseText, auto });
   state.streams.get(container)?.abort();
   const controller = new AbortController();
   state.streams.set(container, controller);
@@ -228,7 +229,7 @@ async function runRich(container, messages, { target, tools, onFinish, baseText 
   try {
     let result = await toolLoop({
       client: state.client, messages, tools,
-      model: state.model, retriever: state.retriever, target,
+      model: state.model, retriever: state.retriever, target, maxTokens,
       signal: controller.signal,
       onStatus: (status) => { container.innerHTML = (baseText ? renderRich(baseText) : "") + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
     });
@@ -247,16 +248,17 @@ async function runRich(container, messages, { target, tools, onFinish, baseText 
       }));
       result = await toolLoop({
         client: state.client, messages: textOnly, tools,
-        model: state.model, retriever: state.retriever, target,
+        model: state.model, retriever: state.retriever, target, maxTokens,
         signal: controller.signal,
         onStatus: (status) => { container.innerHTML = (baseText ? renderRich(baseText) : "") + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
       });
     }
-    const text = result.text;
+    let text = result.text;
+    if (svgOnly) text = extractSvgOnly(text) || text;
     container.innerHTML = renderRich(baseText + text) || `<p class="muted">模型没有返回内容。</p>`;
     fitAsciiArt(container);
     state.lastText.set(container, baseText + text);
-    if (result.truncated) await maybeAutoContinue(container, true);
+    if (result.truncated && !svgOnly) await maybeAutoContinue(container, true);
     onFinish?.(text);
     return text;
   } catch (error) {
@@ -1531,6 +1533,16 @@ function runVision({ page, image, dataUrl }) {
   askVision("interpret");
 }
 
+/** 只取 SVG（围栏或裸），丢弃任何散文。 */
+function extractSvgOnly(text) {
+  const source = String(text || "");
+  const fenced = source.match(/```svg[^\n]*\n([\s\S]*?)```/i);
+  if (fenced) return "```svg\n" + fenced[1] + "```";
+  const raw = source.match(/<svg[\s\S]*?<\/svg>/i);
+  if (raw) return raw[0];
+  return ""; // 未闭合视为不完整, 触发整体重画
+}
+
 function visionCacheKey(ctx, action) {
   const model = visionTarget(state.settings)?.model || state.settings.model;
   return `v:${state.docId}:${hashString(ctx.image.base64)}:${action}:${model}`;
@@ -1564,12 +1576,29 @@ async function askVision(action, force = false) {
   const messages = visionMessages({
     action, image: ctx.image, paper: paperMeta(), page: ctx.page, section: ctx.section, chunks: nearby
   });
+  const recreate = action === "recreate";
   runRich($("understandAnswer"), messages, {
     target: "vision",
-    tools: toolsFor("vision"),
+    tools: recreate ? null : toolsFor("vision"),
+    maxTokens: recreate ? Math.max(state.settings.maxTokens || 8192, 16000) : undefined,
+    svgOnly: recreate,
     onFinish: (text) => {
       state.lastUnderstand = text;
       if (text) putTranslation(key, text).catch(() => {});
+    }
+  }).then(async (text) => {
+    // 复原图被截断：不续写半张图，整体重画更精简版（最多 2 次）
+    if (!recreate) return;
+    const rounds = state.recreateRetries.get($("understandAnswer")) || 0;
+    const incomplete = !extractSvgOnly(text || "");
+    if (incomplete && rounds < 2) {
+      state.recreateRetries.set($("understandAnswer"), rounds + 1);
+      const compact = [...messages, { role: "user", content: "上次输出被长度上限截断。请重画：元素更少（≤60）、更简洁但信息完整的单个闭合 ```svg 代码块，代码块外无任何文字。" }];
+      await runRich($("understandAnswer"), compact, {
+        target: "vision", tools: null, svgOnly: true,
+        maxTokens: Math.max(state.settings.maxTokens || 8192, 16000),
+        onFinish: (t) => { state.lastUnderstand = t; if (t) putTranslation(key, t).catch(() => {}); }
+      });
     }
   });
 }

@@ -47,6 +47,8 @@ export function createRichRenderer({ markdown, katex, sanitizeSvg, htmlSandboxDo
     });
     staged = staged.replace(RICH_FENCE_RE, (m, kind, body) => stashRich(kind.toLowerCase(), body));
     staged = staged.replace(RAW_SVG_RE, (m) => stashRich("svg", m));
+    // 截断导致未闭合的 svg 围栏：把剩余部分当 SVG 自动闭合，避免显示源码
+    staged = staged.replace(/```svg[^\n]*\n([\s\S]*)$/i, (m, body) => stashRich("svg", body));
 
     // 2) 其余代码块原样保留，段内抽数学
     let protectedSource = "";

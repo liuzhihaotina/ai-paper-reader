@@ -13,6 +13,8 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
   let refuseVision = false;
   let rejectTools = false;
   let truncate = false;
+  let truncateOnce = false;
+  let onceUsed = false;
   let maxCap = 0;
   const server = http.createServer((req, res) => {
     if (req.method === "OPTIONS") {
@@ -89,10 +91,12 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
       const content = answerFor(body, { refuseVision });
       const isAnthropic = req.url.includes("/v1/messages");
       if (!body.stream) {
+        const truncNow = truncate || (truncateOnce && !onceUsed);
+        if (truncateOnce) onceUsed = true;
         res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
         res.end(JSON.stringify(isAnthropic
-          ? { content: [{ type: "text", text: truncate ? content.slice(0, 40) : content }], stop_reason: truncate ? "max_tokens" : "end_turn" }
-          : { choices: [{ message: { role: "assistant", content: truncate ? content.slice(0, 40) : content }, finish_reason: truncate ? "length" : "stop" }] }));
+          ? { content: [{ type: "text", text: truncNow ? content.slice(0, 40) : content }], stop_reason: truncNow ? "max_tokens" : "end_turn" }
+          : { choices: [{ message: { role: "assistant", content: truncNow ? content.slice(0, 40) : content }, finish_reason: truncNow ? "length" : "stop" }] }));
         return;
       }
       res.writeHead(200, {
@@ -131,6 +135,7 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
         setRefuseVision: (value) => { refuseVision = Boolean(value); },
         setRejectTools: (value) => { rejectTools = Boolean(value); },
         setTruncate: (value) => { truncate = Boolean(value); },
+        setTruncateOnce: (value) => { truncateOnce = Boolean(value); onceUsed = false; },
         setMaxCap: (value) => { maxCap = Number(value) || 0; },
         close: () => new Promise((done) => server.close(done))
       });

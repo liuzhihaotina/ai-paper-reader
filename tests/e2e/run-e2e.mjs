@@ -717,6 +717,35 @@ async function main() {
   await rcPage.close();
   log("复原中文图 + 独立重新解读按钮通过");
 
+  // 4.22 复原图截断→整体重画精简版, 只图无文
+  const rc2 = await browser.newPage();
+  await rc2.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
+  await rc2.evaluate(async (baseUrl) => {
+    await chrome.storage.local.clear();
+    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, chatVisionFailed: false, visionModel: "", embedEnabled: false } });
+  }, mock.baseUrl);
+  await rc2.reload({ waitUntil: "domcontentloaded" });
+  await (await rc2.$("#fileInput")).uploadFile(pdfPath);
+  await rc2.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  await rc2.click("#cropBtn");
+  const rc2Pane = await (await rc2.$("#pdfPane")).boundingBox();
+  await rc2.mouse.move(rc2Pane.x + 120, rc2Pane.y + 260);
+  await rc2.mouse.down();
+  await rc2.mouse.move(rc2Pane.x + 420, rc2Pane.y + 330, { steps: 6 });
+  await rc2.mouse.up();
+  await rc2.waitForFunction(() => document.querySelector("#understandAnswer").textContent.length > 20, { timeout: 30000 });
+  mock.setTruncateOnce(true);
+  await rc2.evaluate(() => { [...document.querySelectorAll("#ctxActions .chip")].find((c) => c.textContent === "复原中文图")?.click(); });
+  await rc2.waitForFunction(() => document.querySelector("#understandAnswer svg.apr-svg"), { timeout: 30000 });
+  await new Promise((r) => setTimeout(r, 800));
+  const txt22 = await rc2.$eval("#understandAnswer", (n) => n.textContent.replace(/\s+/g, ""));
+  if (txt22.length > 40) throw new Error(`复原输出混入文本：${txt22.slice(0, 60)}`);
+  if (await rc2.$("#understandAnswer .trunc-note")) throw new Error("重画后仍留截断提示");
+  if (!mock.requests.some((r) => r.body.max_tokens === 16000)) throw new Error("复原没有用大上限请求");
+  mock.setTruncateOnce(false);
+  await rc2.close();
+  log("复原图截断整体重画 + 只图无文通过");
+
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();
   online.on("pageerror", (error) => pageErrors.push(`online: ${error.message}`));

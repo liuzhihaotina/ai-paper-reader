@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   OVERVIEW_TASKS,
+  ocrMessages,
+  ocrTextToParagraphs,
+  visionMessages,
   overviewMessages,
   parseNumberedTranslations,
   qaMessages,
@@ -71,4 +74,20 @@ test("parseNumberedTranslations 缺号返回 null", () => {
   assert.deepEqual(parseNumberedTranslations("[[1]] 甲\n[[2]] 乙", 2), ["甲", "乙"]);
   assert.equal(parseNumberedTranslations("[[1]] 甲", 2), null);
   assert.deepEqual(parseNumberedTranslations("[[1]] 第一行\n第二行\n[[2]] 乙", 2), ["第一行\n第二行", "乙"]);
+});
+
+test("OCR 与框选消息带图片", () => {
+  const image = { mime: "image/jpeg", base64: "eA==" };
+  const ocr = ocrMessages({ image });
+  assert.match(ocr[0].content, /OCR 转写器/);
+  assert.equal(ocr[1].content[1].type, "image");
+  const vision = visionMessages({ action: "formula", image, paper, page: 5, section: "Method" });
+  assert.match(vision[0].content, /公式/);
+  assert.match(vision[1].content[0].text, /第 5 页/);
+  assert.equal(vision[1].content[1].base64, "eA==");
+});
+
+test("OCR 文本按空行分段", () => {
+  assert.deepEqual(ocrTextToParagraphs("First paragraph.\n\nSecond  paragraph.\n \n"), ["First paragraph.", "Second paragraph."]);
+  assert.deepEqual(ocrTextToParagraphs(""), []);
 });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildDocModel, buildPageLayout, extractAbstract, isHeadingLine, linesFromItems, orderLines } from "../src/core/paragraphs.js";
+import { buildDocModel, buildPageLayout, extractAbstract, isHeadingLine, linesFromItems, orderLines, refreshDocParagraphs } from "../src/core/paragraphs.js";
 
 function item(text, x, top, { h = 10, width = text.length * h * 0.5 } = {}) {
   return { str: text, width, height: h, fontName: "Body", transform: [h, 0, 0, h, x, 800 - top] };
@@ -35,6 +35,9 @@ test("isHeadingLine 识别编号章节与 Abstract", () => {
   assert.ok(isHeadingLine({ text: "3.2 Multi-Head Attention", h: 11 }, 10));
   assert.ok(isHeadingLine({ text: "Abstract", h: 11 }, 10));
   assert.ok(!isHeadingLine({ text: "This is a normal sentence in the body.", h: 10 }, 10));
+  assert.ok(!isHeadingLine({ text: "32D latent 256D OmniUAS", h: 12 }, 7));
+  assert.ok(!isHeadingLine({ text: "50K h 200K h", h: 12 }, 7));
+  assert.ok(isHeadingLine({ text: "3.2 Multi-Head Attention", h: 11 }, 10));
 });
 
 test("段落合并与断词修复", () => {
@@ -71,4 +74,20 @@ test("extractAbstract 在下一标题处停止", () => {
     { heading: false, text: "Body." }
   ];
   assert.equal(extractAbstract(paragraphs), "Short abstract.");
+});
+
+test("refreshDocParagraphs：OCR 注入后重建索引与章节传播", () => {
+  const model = buildDocModel([{ page: 1, pageWidth: 600, pageHeight: 800, items: [
+    item("1 Introduction", 50, 100, { h: 13, width: 120 }),
+    item("Some intro text here.", 50, 120, { width: 200 })
+  ] }], { fileName: "t.pdf" });
+  model.pages.push({ page: 2, width: 600, height: 800, lines: [], paragraphs: [
+    { page: 2, heading: false, section: "", text: "OCR paragraph one.", y: 0, h: 10, x0: 0, column: 0 },
+    { page: 2, heading: false, section: "", text: "OCR paragraph two.", y: 0, h: 10, x0: 0, column: 0 }
+  ] });
+  refreshDocParagraphs(model);
+  assert.equal(model.paragraphs.length, 4);
+  const ocr = model.paragraphs.filter((p) => p.page === 2);
+  assert.equal(ocr[0].section, "Introduction");
+  assert.equal(ocr[0].id, "p2");
 });

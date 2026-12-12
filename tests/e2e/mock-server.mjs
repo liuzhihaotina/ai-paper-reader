@@ -72,7 +72,16 @@ export function startMockServer() {
 function answerFor(body) {
   const messages = body.messages || [];
   const system = messages.find((message) => message.role === "system")?.content || "";
-  const user = [...messages].reverse().find((message) => message.role === "user")?.content || "";
+  const userMessage = [...messages].reverse().find((message) => message.role === "user");
+  const user = typeof userMessage?.content === "string" ? userMessage.content : "";
+  const hasImage = messages.some((message) => Array.isArray(message.content) &&
+    message.content.some((part) => part.type === "image" || part.type === "image_url"));
+  if (system.includes("OCR 转写器")) {
+    return "We propose the Transformer based solely on attention mechanisms.\n\nScaled dot-product attention computes weights over values.";
+  }
+  if (hasImage && system.includes("框选")) {
+    return "图里是 scaled dot-product attention 的公式：softmax(QK^T / sqrt(d_k)) V。缩放是为了防止点积过大让 softmax 梯度消失。";
+  }
   if (system.includes("学术论文翻译器")) {
     const count = (user.match(/\[\[(\d+)\]\]/g) || []).length || 1;
     return Array.from({ length: count }, (_, index) => `[[${index + 1}]] 这是第 ${index + 1} 段的中文译文，保留 attention 等术语。`).join("\n");

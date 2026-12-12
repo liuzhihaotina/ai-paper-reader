@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildChatRequest,
+  normalizeContent,
   chatUrl,
   consumeSse,
   extractDelta,
@@ -56,4 +57,25 @@ test("两种 embedding 响应形状", () => {
   assert.deepEqual(extractEmbedding({ data: [{ embedding: [1, 2] }] }), [1, 2]);
   assert.deepEqual(extractEmbedding({ data: { embedding: [3, 4] } }), [3, 4]);
   assert.equal(extractEmbedding({ data: [] }), null);
+});
+
+test("图片消息三家格式转换", () => {
+  const content = [{ type: "text", text: "看图" }, { type: "image", mime: "image/png", base64: "QUJD" }];
+  const openai = normalizeContent("openai", content);
+  assert.equal(openai[1].type, "image_url");
+  assert.equal(openai[1].image_url.url, "data:image/png;base64,QUJD");
+  const claude = normalizeContent("anthropic", content);
+  assert.equal(claude[1].source.media_type, "image/png");
+  assert.equal(claude[1].source.data, "QUJD");
+  const gemini = normalizeContent("gemini", content);
+  assert.equal(gemini[1].inline_data.data, "QUJD");
+  assert.equal(normalizeContent("openai", "纯文本"), "纯文本");
+});
+
+test("带图片的聊天请求体", () => {
+  const messages = [{ role: "user", content: [{ type: "text", text: "拆公式" }, { type: "image", mime: "image/jpeg", base64: "eA==" }] }];
+  const req = buildChatRequest({ kind: "openai", baseUrl: "https://x/v1", apiKey: "k", model: "vl", messages });
+  assert.equal(req.body.messages[0].content[1].image_url.url, "data:image/jpeg;base64,eA==");
+  const gem = buildChatRequest({ kind: "gemini", baseUrl: "https://g", apiKey: "k", model: "m", messages });
+  assert.equal(gem.body.contents[0].parts[1].inline_data.mime_type, "image/jpeg");
 });

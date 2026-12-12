@@ -44,7 +44,7 @@ export class AiClient {
     }
   }
 
-  chat({ messages, stream = true, onDelta, signal, temperature, maxTokens }) {
+  chat({ messages, stream = true, onDelta, signal, temperature, maxTokens, model }) {
     const id = crypto.randomUUID();
     const port = this.connect();
     return new Promise((resolve, reject) => {
@@ -62,12 +62,12 @@ export class AiClient {
           reject(abortError());
         }, { once: true });
       }
-      port.postMessage({ type: "chat", id, messages, stream, temperature, maxTokens });
+      port.postMessage({ type: "chat", id, messages, stream, temperature, maxTokens, model });
     });
   }
 
-  async ask(messages, { temperature, maxTokens } = {}) {
-    return this.chat({ messages, stream: false, temperature, maxTokens });
+  async ask(messages, { temperature, maxTokens, model } = {}) {
+    return this.chat({ messages, stream: false, temperature, maxTokens, model });
   }
 
   async embed(texts) {

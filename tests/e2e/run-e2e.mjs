@@ -93,6 +93,7 @@ async function main() {
         baseUrl,
         apiKey: "test-key",
         model: "mock-model",
+        visionModel: "mock-vision",
         temperature: 0,
         targetLang: "简体中文",
         embedEnabled: false
@@ -219,22 +220,82 @@ async function main() {
   await page.screenshot({ path: path.join(tmpDir, "e2e-qa.png") });
   screenshots.push("e2e-qa.png");
 
-  // 4. 全文翻译 + 导出可用
+  // 4. 翻译范围：先只翻 Method 章节，再全文
   await page.click('.tab[data-tab="full"]');
+  const methodValue = await page.evaluate(() => {
+    const option = [...document.querySelectorAll("#scopeSelect option")].find((o) => /Method/.test(o.textContent));
+    return option?.value || "";
+  });
+  if (!methodValue) throw new Error("翻译范围里没有 Method 章节");
+  await page.select("#scopeSelect", methodValue);
   await page.click('.task[data-task="translate"]');
-  await page.waitForFunction(() => {
-    const row = document.querySelector("#exportRow");
-    return row && !row.hidden;
-  }, { timeout: 60000 });
+  await page.waitForFunction(() => /完成 2 \/ 2/.test(document.querySelector("#transStatus").textContent), { timeout: 60000 });
+  const scopeCount = await page.$$eval(".trans-dst", (nodes) => nodes.length);
+  if (scopeCount !== 2) throw new Error(`章节翻译段数不对：${scopeCount}`);
+  const scopeRequest = [...mock.requests].reverse().find((request) =>
+    (request.body.messages || []).some((message) => typeof message.content === "string" && /学术论文翻译器/.test(message.content))
+  );
+  const scopeBody = scopeRequest.body.messages.map((m) => m.content).join("\n");
+  if (/Recurrent neural networks/.test(scopeBody)) throw new Error("章节翻译混入了 Introduction 段落");
+  log("翻译范围（仅 Method）通过: 2 段");
+
+  await page.select("#scopeSelect", "all");
+  await page.click('.task[data-task="translate"]');
+  await page.waitForFunction(() => /完成 4 \/ 4/.test(document.querySelector("#transStatus").textContent), { timeout: 60000 });
   const translated = await page.$$eval(".trans-dst", (nodes) => nodes.map((node) => node.textContent.trim()));
   if (!translated.length || !translated.some((text) => /译文/.test(text))) {
     throw new Error("全文翻译没有产出译文");
   }
-  const translateRequest = mock.requests.find((request) =>
-    (request.body.messages || []).some((message) => /学术论文翻译器/.test(message.content || ""))
-  );
-  if (!translateRequest) throw new Error("没有发出翻译请求");
   log(`全文翻译通过: ${translated.length} 段`);
+
+  // 4.5 框选公式区域 → 视觉模型
+  await page.click("#cropBtn");
+  await page.waitForFunction(() => !document.querySelector("#cropOverlay").hidden, { timeout: 5000 });
+  const paneBox = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox.x + 120, paneBox.y + 260);
+  await page.mouse.down();
+  await page.mouse.move(paneBox.x + 420, paneBox.y + 330, { steps: 6 });
+  await page.mouse.up();
+  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
+  const thumbVisible = await page.$eval("#ctxThumb", (node) => !node.hidden && node.src.startsWith("data:image/png"));
+  if (!thumbVisible) throw new Error("框选截图没有显示在上下文卡片");
+  const visionRequest = mock.requests.find((request) =>
+    (request.body.messages || []).some((message) => Array.isArray(message.content) &&
+      message.content.some((part) => part.type === "image_url"))
+  );
+  if (!visionRequest) throw new Error("框选请求里没有图片");
+  log("框选公式 → 视觉模型通过");
+
+  // 4.6 扫描版 OCR：把第 1 页canvas转成纯图片 PDF，走 OCR 流程
+  const pageImage = await page.evaluate(() => document.querySelector('.page[data-page="1"] canvas').toDataURL("image/png"));
+  const { PDFDocument } = await import("pdf-lib");
+  const scanned = await PDFDocument.create();
+  const png = await scanned.embedPng(Buffer.from(pageImage.split(",")[1], "base64"));
+  const scanPage = scanned.addPage([png.width, png.height]);
+  scanPage.drawImage(png, { x: 0, y: 0, width: png.width, height: png.height });
+  const scannedPath = path.join(tmpDir, "scanned.pdf");
+  const { writeFile } = await import("node:fs/promises");
+  await writeFile(scannedPath, await scanned.save());
+  await (await page.$("#fileInput")).uploadFile(scannedPath);
+  await page.waitForFunction(() => !document.querySelector("#noTextBanner").hidden, { timeout: 60000 });
+  await page.click("#ocrPageBtn");
+  await page.waitForFunction(() => document.querySelector(".ocr-block")?.textContent.includes("Transformer"), { timeout: 60000 });
+  await page.waitForFunction(() => document.querySelector("#noTextBanner").hidden, { timeout: 10000 });
+  const ocrRequest = mock.requests.find((request) =>
+    (request.body.messages || []).some((message) => typeof message.content === "string" && /OCR 转写器/.test(message.content))
+  );
+  if (!ocrRequest) throw new Error("没有发出 OCR 请求");
+  // OCR 文本进入检索：问答能引用到 OCR 段落
+  await page.click('.tab[data-tab="qa"]');
+  await page.type("#qaInput", "What does attention do?");
+  await page.keyboard.press("Enter");
+  await waitText(page, ".qa-a .answer", "注意力机制", 30000);
+  const ocrQaRequest = [...mock.requests].reverse().find((request) =>
+    (request.body.messages || []).some((message) => typeof message.content === "string" && /检索到的原文片段/.test(message.content))
+  );
+  const ocrQaBody = ocrQaRequest.body.messages.map((m) => m.content).join("\n");
+  if (!/Scaled dot-product attention computes weights/.test(ocrQaBody)) throw new Error("OCR 文本没有进入检索上下文");
+  log("扫描版 OCR + 检索问答通过");
   await page.screenshot({ path: path.join(tmpDir, "e2e-translate.png") });
   screenshots.push("e2e-translate.png");
 

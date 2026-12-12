@@ -66,6 +66,25 @@ export function buildHeaders({ kind, apiKey }) {
   return headers;
 }
 
+/** 统一消息内容 → 各家格式。图片统一为 {type:"image", mime, base64}。 */
+export function normalizeContent(kind, content) {
+  if (typeof content === "string") return content;
+  const parts = Array.isArray(content) ? content : [{ type: "text", text: String(content ?? "") }];
+  if (kind === "anthropic") {
+    return parts.map((part) => part.type === "image"
+      ? { type: "image", source: { type: "base64", media_type: part.mime || "image/png", data: part.base64 } }
+      : { type: "text", text: part.text || "" });
+  }
+  if (kind === "gemini") {
+    return parts.map((part) => part.type === "image"
+      ? { inline_data: { mime_type: part.mime || "image/png", data: part.base64 } }
+      : { text: part.text || "" });
+  }
+  return parts.map((part) => part.type === "image"
+    ? { type: "image_url", image_url: { url: `data:${part.mime || "image/png"};base64,${part.base64}` } }
+    : { type: "text", text: part.text || "" });
+}
+
 function textOf(content) {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -84,7 +103,7 @@ export function buildChatBody({ kind, model, messages, stream = false, temperatu
       temperature,
       messages: list.filter((m) => m.role !== "system").map((m) => ({
         role: m.role === "assistant" ? "assistant" : "user",
-        content: textOf(m.content)
+        content: normalizeContent("anthropic", m.content)
       }))
     };
     if (system) body.system = system;
@@ -96,7 +115,7 @@ export function buildChatBody({ kind, model, messages, stream = false, temperatu
     const body = {
       contents: list.filter((m) => m.role !== "system").map((m) => ({
         role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: textOf(m.content) }]
+        parts: Array.isArray(m.content) ? normalizeContent("gemini", m.content) : [{ text: textOf(m.content) }]
       })),
       generationConfig: { temperature }
     };
@@ -106,7 +125,7 @@ export function buildChatBody({ kind, model, messages, stream = false, temperatu
   }
   const body = {
     model,
-    messages: list.map((m) => ({ role: m.role, content: m.content })),
+    messages: list.map((m) => ({ role: m.role, content: normalizeContent("openai", m.content) })),
     temperature,
     stream
   };

@@ -142,3 +142,49 @@ export function parseNumberedTranslations(text, count) {
   }
   return output.every(Boolean) ? output : null;
 }
+
+/** 扫描页 OCR：整页图片 → 按段转写文本。 */
+export function ocrMessages({ image }) {
+  return [
+    {
+      role: "system",
+      content: "你是论文页面 OCR 转写器。把图片中的正文按阅读顺序完整转写为纯文本。要求：按自然段分段，段与段之间空一行；行内与行间公式转成 LaTeX 并用 $ 包裹；双栏先左后右；跳过页眉、页脚、页码；图表只转写标题与图注；不要添加解释，不要遗漏句子。"
+    },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "转写这一页：" },
+        { type: "image", mime: image.mime || "image/png", base64: image.base64 }
+      ]
+    }
+  ];
+}
+
+/** 框选区域（公式/图表）→ 多模态解释。 */
+export function visionMessages({ action = "formula", image, paper, page, section }) {
+  const task = SELECTION_TASKS[action] || SELECTION_TASKS.formula;
+  const system = `${READER_ROLE}
+用户从论文 PDF 里框选了一块区域（公式、图表或排版复杂的段落），截图附在消息里。
+${task}
+先说明你从图里看到了什么，再展开。看不清的部分明确说看不清，不要猜。`;
+  const context = [paperHeader(paper), `位置：第 ${page || "?"} 页${section ? ` · ${section}` : ""}`]
+    .filter(Boolean).join("\n");
+  return [
+    { role: "system", content: system },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: context },
+        { type: "image", mime: image.mime || "image/png", base64: image.base64 }
+      ]
+    }
+  ];
+}
+
+/** OCR 转写文本 → 段落（空行分段）。 */
+export function ocrTextToParagraphs(text) {
+  return String(text || "")
+    .split(/\n\s*\n/)
+    .map((part) => part.replace(/\s+/g, " ").trim())
+    .filter((part) => part.length > 1);
+}

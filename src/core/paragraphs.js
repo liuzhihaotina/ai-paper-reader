@@ -155,13 +155,24 @@ export function isHeadingLine(line, bodyHeight) {
   if (!text || text.length > 110) return false;
   const lower = text.toLowerCase().replace(/[:：]$/, "");
   if (SECTION_WORDS.has(lower)) return true;
-  if (/^(?:\d+(?:\.\d+)*\.?|[IVX]{1,4}\.)\s*[A-Z][A-Za-z0-9 ,:&/()-]{1,90}$/.test(text)) return true;
+  // 编号章节：数字后必须跟点或空白，否则 "32D latent 256D OmniUAS" 这类公式行会误中
+  if (/^(?:\d+(?:\.\d+)*\.\s*|\d+(?:\.\d+)*\s+|[IVX]{1,4}\.\s*)[A-Z][A-Za-z0-9 ,:&/()-]{1,90}$/.test(text)) return true;
   if (/^(abstract|introduction|related work|method|experiments?|results?|discussion|conclusions?|references|appendix)\b/i.test(text) &&
       line.h >= bodyHeight * 1.05) return true;
-  // 字号明显更大且不是公式/编号的短行
+  // 字号明显更大且不是公式/编号的短行；还要求"标题式大小写"，
+  // 否则公式行（如 "D latent 256D OmniUAS"）会被误认成章节。
   if (line.h >= bodyHeight * 1.18 && text.length <= 80 &&
-      !/[=<>∑∫√±×÷]/.test(text) && !/^\d+(\.\d+)?$/.test(text)) return true;
+      !/[=<>∑∫√±×÷]/.test(text) && !/^\d+(\.\d+)?$/.test(text) &&
+      looksLikeTitleCase(text)) return true;
   return false;
+}
+
+const TITLE_CONNECTORS = new Set(["for", "of", "and", "the", "in", "with", "to", "a", "an", "on", "via", "from", "at", "by", "or", "as", "vs"]);
+
+function looksLikeTitleCase(text) {
+  const words = text.replace(/[()[\],:;]/g, " ").split(/\s+/).filter(Boolean);
+  if (!words.length) return false;
+  return words.every((word) => /^[A-Z0-9]/.test(word) || TITLE_CONNECTORS.has(word.toLowerCase()));
 }
 
 function joinLineText(prev, next) {
@@ -186,7 +197,9 @@ export function paragraphsFromLines(lines, { page = 1, pageWidth = 0 } = {}) {
     const gap = lines[i].y - lines[i - 1].y;
     if (gap > 0) gaps.push(gap);
   }
-  const medianGap = median(gaps) || bodyHeight * 1.2;
+  // 只用"正常行距"估中位数：图表/页底的大空隙会把中位数抬高，导致该断的段不断
+  const typicalGaps = gaps.filter((gap) => gap <= bodyHeight * 2.2);
+  const medianGap = median(typicalGaps.length ? typicalGaps : gaps) || bodyHeight * 1.2;
 
   const paragraphs = [];
   let current = null;
@@ -313,6 +326,26 @@ export function buildDocModel(pageInputs, { fileName = "", pageSizes = [] } = {}
     .slice(0, 1500);
 
   return { title, abstract, pages, paragraphs, sections, pageSizes };
+}
+
+/** OCR 注入后重建全文段落索引：重排 id、传播章节、重提摘要。标题不动。 */
+export function refreshDocParagraphs(model) {
+  let section = "";
+  const paragraphs = [];
+  for (const page of model.pages || []) {
+    for (const paragraph of page.paragraphs || []) {
+      if (paragraph.heading) {
+        section = paragraph.section || paragraph.text;
+        paragraphs.push({ ...paragraph, id: `p${paragraphs.length}`, section });
+        continue;
+      }
+      paragraphs.push({ ...paragraph, id: `p${paragraphs.length}`, section: paragraph.section || section });
+    }
+  }
+  model.paragraphs = paragraphs;
+  model.sections = paragraphs.filter((p) => p.heading).map((p) => ({ title: p.section || p.text, page: p.page }));
+  model.abstract = extractAbstract(paragraphs) || model.abstract;
+  return model;
 }
 
 export function extractAbstract(paragraphs) {

@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   embedBaseUrl: "https://ark.cn-beijing.volces.com/api/v3",
   embedApiKey: "",
   embedModel: "doubao-embedding-vision-251215",
+  visionModel: "",
   ragTopK: 6
 });
 
@@ -40,6 +41,7 @@ export function normalizeSettings(raw) {
   merged.model = String(merged.model || "").trim();
   merged.kind = ["openai", "anthropic", "gemini"].includes(merged.kind) ? merged.kind : "openai";
   merged.embedMode = merged.embedMode === "openai" ? "openai" : "ark-multimodal";
+  merged.visionModel = String(merged.visionModel || "").trim();
   merged.autoOpenPdf = merged.autoOpenPdf === true;
   return merged;
 }
@@ -47,6 +49,12 @@ export function normalizeSettings(raw) {
 export function isChatReady(settings) {
   const value = normalizeSettings(settings);
   return Boolean(value.baseUrl && value.model && (value.apiKey || isLocalBase(value.baseUrl)));
+}
+
+/** 视觉模型复用聊天接口与密钥，只换模型名。 */
+export function isVisionReady(settings) {
+  const value = normalizeSettings(settings);
+  return Boolean(value.visionModel) && isChatReady(value);
 }
 
 export function isEmbedReady(settings) {

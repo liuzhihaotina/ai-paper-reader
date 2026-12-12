@@ -537,10 +537,65 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .no-text-banner {
   position: sticky; top: 0; z-index: 15;
-  margin: 0; padding: 10px 16px;
+  margin: 0; padding: 8px 16px;
   background: #fdf3e3; color: var(--warn);
   border-bottom: 1px solid #f0dcbc;
   font-size: 12.5px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.ocr-actions { display: inline-flex; align-items: center; gap: 10px; }
+.ocr-actions .link-btn { color: var(--accent-ink); font-weight: 600; }
+#ocrStatus { color: var(--muted); font-size: 11.5px; }
+
+.ocr-block {
+  margin: -12px auto 20px;
+  background: #fffdf6;
+  border: 1px solid #eadfc3;
+  border-radius: 8px;
+  padding: 12px 16px;
+  font-size: 13px; line-height: 1.7;
+  box-shadow: var(--shadow);
+}
+.ocr-block .ocr-tag {
+  font-size: 10px; letter-spacing: .08em; color: var(--warn);
+  text-transform: uppercase; margin-bottom: 6px;
+}
+.ocr-block p { margin: 6px 0; }
+.ocr-block ::selection { background: rgba(15,118,110,.30); }
+
+.scope-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 10px; font-size: 12px; color: var(--ink-2);
+}
+.scope-row select {
+  height: 28px; border: 1px solid var(--line); border-radius: 6px;
+  background: #fcfcfb; padding: 0 6px; margin-left: 6px; max-width: 220px;
+}
+.scope-row input {
+  width: 52px; height: 26px; border: 1px solid var(--line); border-radius: 6px;
+  text-align: center; background: #fcfcfb;
+}
+
+#ctxThumb {
+  display: block; max-width: 100%; max-height: 180px;
+  border: 1px solid var(--line); border-radius: 6px; margin: 6px 0;
+}
+
+.crop-overlay {
+  position: fixed; z-index: 70;
+  cursor: crosshair;
+  background: rgba(15,118,110,.06);
+}
+.crop-hint {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+  background: #1f2933; color: #fff; font-size: 12px;
+  padding: 5px 12px; border-radius: 20px; pointer-events: none; white-space: nowrap;
+}
+.crop-rect {
+  position: absolute;
+  border: 1.5px solid var(--accent);
+  background: rgba(15,118,110,.12);
+  pointer-events: none;
 }
 
 /* ---------- floating toolbar ---------- */

@@ -126,6 +126,16 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
 - **扫描版检测**：全文段落字符数 ≤40 视为无文字层，sticky 横幅明示"取词/翻译暂不可用"，不再静默失败。
 - **键盘**：Enter 发送（`event.isComposing` 防 IME 误发）、←/→ 翻页（输入框聚焦时不抢）、Ctrl+滚轮缩放（passive:false 才能 preventDefault）。
 
+## 8.6 三功能批（2026-12-11 深夜）
+
+- **图片消息统一格式**：`{type:"image", mime, base64}`，`normalizeContent` 转成 OpenAI `image_url` / Anthropic `source.base64` / Gemini `inline_data`。视觉模型复用聊天接口与密钥，只换模型名（`settings.visionModel`），避免第二套凭据。
+- **扫描版 OCR**：逐页检测文字层字符数 <20 → 扫描页清单 + 横幅。`pageImage()` 离屏渲染 ≤1600px JPEG → `ocrMessages` 整页转写 → 空行分段 → 注入 `model.pages[i].paragraphs` → `refreshDocParagraphs` 重建索引/章节/摘要 → 重建检索器。转写按 `ocr:docId:page:hash(visionModel)` 缓存，重开自动恢复。页下插入 `.ocr-block`（可选中文本），双击/选区事件与文字层共用同一套处理。
+- **翻译范围**：章节选项来自 `model.sections`（文档顺序），页范围 = 本节首页到下一节首页-1；另支持自定义页码。过滤只影响送翻的段落，缓存键不变，故翻过的章节再翻全文不重复付费。首页 Abstract 之前的标题/作者行不进选项。
+- **框选**：顶栏开关进入裁剪模式，fixed 覆盖层拖矩形 → `cropRegion` 找重叠最大的已渲染页 canvas 按比例截取 → `visionMessages` 带图流式解释；上下文卡片显示缩略图。Esc 取消。
+- **真实论文暴露的两个启发式缺陷（已修）**：
+  1. 段落断段的中位行距被图表/页底大空隙抬高 → 改用 ≤2.2×行高的"正常行距"子集求中位数；
+  2. 编号章节正则 `^\d+...[A-Z]` 误中公式行 "32D latent 256D OmniUAS" → 数字后必须跟点或空白；字号标题分支追加标题式大小写校验（连接词 for/of/with 等豁免）。
+
 ## 9. 风险与后续
 
 - 扫描版 PDF 无文字层：需要 OCR；当前会提示"无文字层"。

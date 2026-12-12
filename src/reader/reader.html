@@ -22,6 +22,7 @@
         <label class="btn primary" for="fileInput">打开 PDF</label>
         <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
         <button class="btn" id="tocBtn" hidden title="论文目录">目录</button>
+        <button class="btn" id="cropBtn" hidden title="框选公式/图表区域，发给视觉模型">框选</button>
         <div class="page-nav" hidden id="pageNav">
           <button class="icon-btn" id="prevPage" title="上一页">‹</button>
           <input id="pageInput" class="page-input" type="text" inputmode="numeric" value="1"
@@ -63,7 +64,13 @@
           </div>
         </div>
         <div class="no-text-banner" id="noTextBanner" hidden>
-          这份 PDF 没有文字层（可能是扫描版）。取词、选区、翻译暂不可用；OCR 在路线图中。
+          <span id="noTextMsg">这份 PDF 没有文字层（可能是扫描版）。</span>
+          <span class="ocr-actions">
+            <button class="link-btn" id="ocrPageBtn">OCR 当前页</button>
+            <button class="link-btn" id="ocrAllBtn">OCR 全部扫描页</button>
+            <button class="link-btn" id="ocrCancel" hidden>停止</button>
+            <span id="ocrStatus"></span>
+          </span>
         </div>
         <div class="pages" id="pages" hidden></div>
       </section>
@@ -83,6 +90,7 @@
           <div class="context-card" id="ctxCard" hidden>
             <div class="ctx-meta"><span class="badge" id="ctxKind">词</span><span id="ctxLoc"></span></div>
             <h2 id="ctxTitle"></h2>
+            <img id="ctxThumb" hidden alt="框选区域截图">
             <p id="ctxSentence"></p>
             <div class="chips" id="ctxActions"></div>
           </div>
@@ -116,6 +124,12 @@
         </div>
 
         <div class="panel" data-panel="full">
+          <div class="scope-row">
+            <label>翻译范围
+              <select id="scopeSelect"><option value="all">全文</option></select>
+            </label>
+            <span id="scopePages" hidden>第 <input id="scopeFrom" type="number" min="1" value="1"> – <input id="scopeTo" type="number" min="1" value="1"> 页</span>
+          </div>
           <div class="task-grid">
             <button class="task" data-task="summary"><b>全文摘要</b><span>问题·方法·结果·意义</span></button>
             <button class="task" data-task="method"><b>方法拆解</b><span>框架·模块·训练目标</span></button>
@@ -177,6 +191,10 @@
               <span>模型名</span>
               <input id="modelInput" placeholder="deepseek-chat" autocomplete="off">
             </label>
+            <label class="field">
+              <span>视觉模型（OCR / 框选公式用，复用上面的接口与密钥）</span>
+              <input id="visionModelInput" placeholder="qwen3-vl-plus" autocomplete="off">
+            </label>
             <div class="field-row">
               <label class="field">
                 <span>温度</span>
@@ -236,6 +254,11 @@
     <button data-action="formula">拆公式</button>
     <button data-action="critique">审稿视角</button>
     <button class="sel-close" data-close="1" title="关闭（Esc）" aria-label="关闭">✕</button>
+  </div>
+
+  <div class="crop-overlay" id="cropOverlay" hidden>
+    <div class="crop-hint">拖动框选公式 / 图表区域 · Esc 取消</div>
+    <div class="crop-rect" id="cropRect" hidden></div>
   </div>
 
   <div class="toast" id="toast" hidden></div>

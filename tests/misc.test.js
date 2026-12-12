@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import { resetDbForTests, addVocab, deleteChat, getChat, getDoc, getTranslation, getVector, listDocs, listVocab, putChat, putDoc, putTranslation, putVector, removeVocab } from "../src/core/db.js";
-import { DEFAULT_SETTINGS, isChatReady, isEmbedReady, normalizeSettings, withPreset } from "../src/core/settings.js";
+import { DEFAULT_SETTINGS, isChatReady, isEmbedReady, isVisionReady, normalizeSettings, withPreset } from "../src/core/settings.js";
 import { bilingualMarkdown, translationFilename, vocabCsv } from "../src/core/export.js";
 import { isPaperUrl, normalizePdfUrl } from "../src/core/url.js";
 
@@ -16,6 +16,8 @@ test("设置：预设、夹取、就绪判断", () => {
   assert.equal(isChatReady({ baseUrl: "https://api.x/v1", model: "m" }), false);
   assert.equal(isChatReady({ baseUrl: "https://api.x/v1", model: "m", apiKey: "k" }), true);
   assert.equal(isEmbedReady({ ...DEFAULT_SETTINGS, embedEnabled: true, embedModel: "e", embedApiKey: "k" }), true);
+  assert.equal(isVisionReady({ baseUrl: "https://api.x/v1", model: "m", apiKey: "k", visionModel: "vl" }), true);
+  assert.equal(isVisionReady({ baseUrl: "https://api.x/v1", model: "m", apiKey: "k", visionModel: "" }), false);
 });
 
 test("导出：双语 Markdown 分页", () => {

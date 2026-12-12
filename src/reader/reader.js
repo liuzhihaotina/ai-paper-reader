@@ -4,14 +4,15 @@ import { AiClient } from "./ai-client.js";
 import { PdfViewer } from "./pdf-viewer.js";
 import { buildRetriever, retrieve } from "./rag.js";
 import { translateBlocks } from "./translate.js";
-import { OVERVIEW_TASKS, overviewMessages, qaMessages, selectionMessages, wordMessages } from "../core/context.js";
+import { OVERVIEW_TASKS, ocrMessages, ocrTextToParagraphs, overviewMessages, qaMessages, selectionMessages, visionMessages, wordMessages } from "../core/context.js";
 import { buildIndex, searchIndex } from "../core/bm25.js";
 import { bilingualMarkdown, translationFilename, vocabCsv } from "../core/export.js";
-import { researchParagraphs } from "../core/paragraphs.js";
-import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, normalizeSettings, withPreset } from "../core/settings.js";
+import { refreshDocParagraphs, researchParagraphs } from "../core/paragraphs.js";
+import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, isVisionReady, normalizeSettings, withPreset } from "../core/settings.js";
 import { presetById } from "../core/provider.js";
+import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
-import { addVocab, deleteChat, deleteDoc, getChat, getDoc, listDocs, listVocab, putChat, putDoc, removeVocab } from "../core/db.js";
+import { addVocab, deleteChat, deleteDoc, getChat, getDoc, getTranslation, listDocs, listVocab, putChat, putDoc, putTranslation, removeVocab } from "../core/db.js";
 
 const $ = (id) => document.getElementById(id);
 const md = window.markdownit({ html: false, linkify: true, breaks: true });
@@ -33,6 +34,11 @@ const state = {
   transBlocks: [],
   outline: [],
   qaAnswerEl: null,
+  scannedPages: [],
+  ocrBusy: false,
+  ocrCancel: false,
+  cropMode: false,
+  scopeOptions: [],
   streams: new WeakMap()
 };
 
@@ -75,7 +81,7 @@ function paperMeta() {
 
 /* ---------------- 流式渲染 ---------------- */
 
-async function streamInto(container, messages, { onFinish } = {}) {
+async function streamInto(container, messages, { onFinish, model } = {}) {
   const previous = state.streams.get(container);
   previous?.abort();
   const controller = new AbortController();
@@ -94,6 +100,7 @@ async function streamInto(container, messages, { onFinish } = {}) {
   try {
     const text = await state.client.chat({
       messages,
+      model,
       signal: controller.signal,
       onDelta: (delta) => {
         buffer += delta;
@@ -161,6 +168,7 @@ function fillSettings() {
   $("baseUrlInput").value = settings.baseUrl;
   $("apiKeyInput").value = settings.apiKey;
   $("modelInput").value = settings.model;
+  $("visionModelInput").value = settings.visionModel;
   $("temperatureInput").value = String(settings.temperature);
   $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
@@ -179,6 +187,7 @@ async function saveSettings() {
     baseUrl: $("baseUrlInput").value,
     apiKey: $("apiKeyInput").value,
     model: $("modelInput").value,
+    visionModel: $("visionModelInput").value,
     temperature: Number($("temperatureInput").value),
     autoOpenPdf: $("autoOpenPdf").checked,
     targetLang: $("targetLangSelect").value,
@@ -267,6 +276,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
   try {
     const model = await state.viewer.open(bytes, { fileName });
     if (!model) return;
+    resetPanels();
     state.model = model;
     state.docTitle = model.title || fileName;
     $("docTitle").textContent = state.docTitle;
@@ -275,9 +285,13 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
     setPageIndicator(1, model.pages.length);
     loadOutline(state.docId);
     restoreChat(state.docId);
-    const textChars = model.paragraphs.reduce((sum, p) => sum + (p.text?.length || 0), 0);
-    $("noTextBanner").hidden = textChars > 40;
-    resetPanels();
+    state.scannedPages = model.pages
+      .filter((page) => (page.paragraphs || []).reduce((sum, p) => sum + (p.text?.length || 0), 0) < 20)
+      .map((page) => page.page);
+    $("cropBtn").hidden = false;
+    populateScope();
+    updateOcrBanner();
+    await restoreOcrCache();
     if (persist) {
       try {
         await putDoc({
@@ -323,6 +337,16 @@ function resetPanels() {
   $("tocDrawer").hidden = true;
   $("tocBtn").hidden = true;
   $("noTextBanner").hidden = true;
+  $("cropBtn").hidden = true;
+  $("ctxThumb").hidden = true;
+  exitCrop();
+  state.scannedPages = [];
+  state.ocrBusy = false;
+  state.ocrCancel = false;
+  state.scopeOptions = [];
+  $("scopeSelect").innerHTML = `<option value="all">全文</option>`;
+  $("scopePages").hidden = true;
+  document.querySelectorAll(".ocr-block").forEach((node) => node.remove());
   $("tocList").innerHTML = "";
   state.outline = [];
   state.transBlocks = [];
@@ -394,9 +418,10 @@ async function openUrl(raw) {
 /* ---------------- 理解：词 / 选区 ---------------- */
 
 function showContextCard({ kind, title, page, section, sentence }) {
+  $("ctxThumb").hidden = true;
   $("ctxCard").hidden = false;
   $("ctxEmpty").hidden = true;
-  $("ctxKind").textContent = kind === "word" ? "词" : "选区";
+  $("ctxKind").textContent = kind === "word" ? "词" : kind === "vision" ? "截图" : "选区";
   $("ctxLoc").textContent = `第 ${page} 页${section ? ` · ${section}` : ""}`;
   $("ctxTitle").textContent = title;
   $("ctxSentence").textContent = sentence || "";
@@ -727,15 +752,19 @@ async function runTranslate() {
   $("transBar").style.width = "0%";
   $("transStatus").textContent = "准备段落…";
 
+  const scope = scopeRange();
   const blocks = researchParagraphs(state.model.paragraphs)
     .filter((paragraph) => !paragraph.heading && paragraph.text.length > 20)
+    .filter((paragraph) => paragraph.page >= scope.from && paragraph.page <= scope.to)
     .map((paragraph) => ({ page: paragraph.page, section: paragraph.section || "", text: paragraph.text }));
 
   if (!blocks.length) {
-    toast("没有可翻译的正文段落");
+    toast(`「${scope.label}」范围内没有可翻译的正文段落`);
     state.translating = false;
+    $("transProgress").hidden = true;
     return;
   }
+  $("transStatus").textContent = `范围：${scope.label}`;
 
   try {
     const result = await translateBlocks({
@@ -968,6 +997,267 @@ function bindKeys() {
   }, { passive: false });
 }
 
+/* ---------------- OCR（扫描页） ---------------- */
+
+function ocrKey(page) {
+  return `ocr:${state.docId}:${page}:${hashString(state.settings.visionModel || "")}`;
+}
+
+function updateOcrBanner() {
+  const remaining = state.scannedPages.length;
+  $("noTextBanner").hidden = remaining === 0;
+  if (!remaining) return;
+  $("noTextMsg").textContent = `检测到 ${remaining} 页没有文字层（可能是扫描版）。OCR 后可取词、翻译、问答。`;
+  $("ocrAllBtn").textContent = `OCR 全部扫描页（${remaining}）`;
+}
+
+async function restoreOcrCache() {
+  for (const page of [...state.scannedPages]) {
+    const cached = await getTranslation(ocrKey(page)).catch(() => "");
+    if (cached) injectOcr(page, cached);
+  }
+  updateOcrBanner();
+}
+
+function injectOcr(pageNo, text) {
+  const paragraphs = ocrTextToParagraphs(text).map((part) => ({
+    page: pageNo, heading: false, section: "", text: part, y: 0, h: 10, x0: 0, column: 0
+  }));
+  if (!paragraphs.length) return;
+  const page = state.model.pages[pageNo - 1];
+  if (!page) return;
+  page.paragraphs = paragraphs;
+  page.ocr = true;
+  refreshDocParagraphs(state.model);
+  state.retriever = buildRetriever(state.model);
+  state.scannedPages = state.scannedPages.filter((p) => p !== pageNo);
+
+  const shell = document.querySelector(`.page[data-page="${pageNo}"]`);
+  if (shell) {
+    document.querySelector(`.ocr-block[data-page="${pageNo}"]`)?.remove();
+    const block = document.createElement("div");
+    block.className = "ocr-block";
+    block.dataset.page = String(pageNo);
+    block.innerHTML = `<div class="ocr-tag">OCR 识别文本 · 第 ${pageNo} 页 · 可双击取词</div>` +
+      paragraphs.map((p) => `<p>${escapeHtml(p.text)}</p>`).join("");
+    shell.insertAdjacentElement("afterend", block);
+  }
+  populateScope();
+}
+
+async function runOcr(pages) {
+  if (!pages.length) return;
+  if (!isVisionReady(state.settings)) {
+    activateTab("settings");
+    setStatus($("settingsStatus"), "OCR 需要视觉模型：在设置里填「视觉模型」（如 qwen3-vl-plus），复用聊天接口与密钥。", true);
+    toast("先配置视觉模型");
+    return;
+  }
+  if (state.ocrBusy) return toast("OCR 正在进行");
+  state.ocrBusy = true;
+  state.ocrCancel = false;
+  $("ocrCancel").hidden = false;
+  let done = 0;
+  try {
+    for (let i = 0; i < pages.length; i += 1) {
+      if (state.ocrCancel) break;
+      const page = pages[i];
+      $("ocrStatus").textContent = `OCR 第 ${page} 页（${i + 1}/${pages.length}）…`;
+      let text = await getTranslation(ocrKey(page)).catch(() => "");
+      if (!text) {
+        const image = await state.viewer.pageImage(page);
+        text = await state.client.ask(ocrMessages({ image }), {
+          model: state.settings.visionModel, maxTokens: 8192, temperature: 0
+        });
+        if (!String(text || "").trim()) throw new Error(`第 ${page} 页 OCR 返回为空`);
+        await putTranslation(ocrKey(page), text);
+      }
+      injectOcr(page, text);
+      done += 1;
+      updateOcrBanner();
+    }
+    $("ocrStatus").textContent = state.ocrCancel ? `已停止：完成 ${done} 页` : "";
+    if (done) toast(`OCR 完成 ${done} 页，取词/翻译/问答已可用`);
+  } catch (error) {
+    $("ocrStatus").textContent = `OCR 失败：${error.message}`;
+  } finally {
+    state.ocrBusy = false;
+    $("ocrCancel").hidden = true;
+    updateOcrBanner();
+  }
+}
+
+function bindOcr() {
+  $("ocrPageBtn").addEventListener("click", () => {
+    const page = state.viewer?.currentPage || 1;
+    if (!state.scannedPages.includes(page)) return toast("本页有文字层，无需 OCR");
+    runOcr([page]);
+  });
+  $("ocrAllBtn").addEventListener("click", () => runOcr([...state.scannedPages]));
+  $("ocrCancel").addEventListener("click", () => {
+    state.ocrCancel = true;
+    $("ocrStatus").textContent = "正在停止（当前页完成后停下）…";
+  });
+}
+
+/* ---------------- 翻译范围 ---------------- */
+
+function populateScope() {
+  const select = $("scopeSelect");
+  const previous = select.value;
+  const total = state.model?.pages?.length || 0;
+  const sections = state.model?.sections || [];
+  // 文档顺序里 Abstract 之前的首页"章节"多半是标题/作者行，不进翻译范围
+  const abstractIndex = sections.findIndex((section) => /^abstract$/i.test(section.title || ""));
+  const usable = sections.filter((section, index) => section.title && section.title !== state.model?.title &&
+    !(abstractIndex >= 0 && index < abstractIndex && section.page === 1));
+  state.scopeOptions = usable.map((section, index) => ({
+    title: section.title,
+    start: section.page,
+    end: (usable[index + 1]?.page || total + 1) - 1
+  }));
+  select.innerHTML = `<option value="all">全文（${total} 页）</option>`;
+  state.scopeOptions.forEach((option, index) => {
+    const node = document.createElement("option");
+    node.value = `s:${index}`;
+    node.textContent = `${option.title}（p.${option.start}${option.end > option.start ? `–${option.end}` : ""}）`;
+    select.append(node);
+  });
+  const range = document.createElement("option");
+  range.value = "range";
+  range.textContent = "自定义页码范围…";
+  select.append(range);
+  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  $("scopeFrom").max = String(total);
+  $("scopeTo").max = String(total);
+  $("scopeTo").value = String(total || 1);
+}
+
+function scopeRange() {
+  const total = state.model?.pages?.length || 0;
+  const value = $("scopeSelect").value;
+  if (value === "range") {
+    const from = Math.min(Math.max(1, parseInt($("scopeFrom").value, 10) || 1), total);
+    const to = Math.min(Math.max(from, parseInt($("scopeTo").value, 10) || total), total);
+    return { from, to, label: `第 ${from}–${to} 页` };
+  }
+  if (value.startsWith("s:")) {
+    const option = state.scopeOptions[Number(value.slice(2))];
+    if (option) return { from: option.start, to: option.end, label: option.title };
+  }
+  return { from: 1, to: total, label: "全文" };
+}
+
+function bindScope() {
+  $("scopeSelect").addEventListener("change", () => {
+    $("scopePages").hidden = $("scopeSelect").value !== "range";
+  });
+}
+
+/* ---------------- 框选公式/图表 ---------------- */
+
+function enterCrop() {
+  if (!state.viewer?.pdf) return toast("先打开一篇论文");
+  const box = $("pdfPane").getBoundingClientRect();
+  const overlay = $("cropOverlay");
+  overlay.style.left = `${box.left}px`;
+  overlay.style.top = `${box.top}px`;
+  overlay.style.width = `${box.width}px`;
+  overlay.style.height = `${box.height}px`;
+  overlay.hidden = false;
+  $("cropRect").hidden = true;
+  state.cropMode = true;
+}
+
+function exitCrop() {
+  $("cropOverlay").hidden = true;
+  $("cropRect").hidden = true;
+  state.cropMode = false;
+}
+
+function bindCrop() {
+  $("cropBtn").addEventListener("click", () => {
+    if (state.cropMode) exitCrop();
+    else enterCrop();
+  });
+  const overlay = $("cropOverlay");
+  let start = null;
+  const toLocal = (event) => {
+    const box = overlay.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  };
+  overlay.addEventListener("mousedown", (event) => {
+    start = { client: { x: event.clientX, y: event.clientY }, local: toLocal(event) };
+    $("cropRect").hidden = false;
+  });
+  overlay.addEventListener("mousemove", (event) => {
+    if (!start) return;
+    const point = toLocal(event);
+    const rect = $("cropRect");
+    rect.style.left = `${Math.min(start.local.x, point.x)}px`;
+    rect.style.top = `${Math.min(start.local.y, point.y)}px`;
+    rect.style.width = `${Math.abs(point.x - start.local.x)}px`;
+    rect.style.height = `${Math.abs(point.y - start.local.y)}px`;
+  });
+  overlay.addEventListener("mouseup", (event) => {
+    if (!start) return;
+    const rect = {
+      left: Math.min(start.client.x, event.clientX),
+      top: Math.min(start.client.y, event.clientY),
+      right: Math.max(start.client.x, event.clientX),
+      bottom: Math.max(start.client.y, event.clientY)
+    };
+    start = null;
+    exitCrop();
+    if (rect.right - rect.left < 8 || rect.bottom - rect.top < 8) return;
+    const captured = state.viewer.cropRegion(rect);
+    if (!captured) return toast("框选区域没有已渲染的内容，请先滚动到该页再试");
+    runVision(captured);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.cropMode) exitCrop();
+  });
+}
+
+function runVision({ page, image, dataUrl }) {
+  state.ctx = {
+    kind: "vision",
+    action: "formula",
+    page,
+    image,
+    section: state.viewer.locatePage(page, "").section || "",
+    paragraph: ""
+  };
+  activateTab("understand");
+  showContextCard({ kind: "vision", title: "框选区域", page, section: state.ctx.section, sentence: "" });
+  $("ctxThumb").src = dataUrl;
+  $("ctxThumb").hidden = false;
+  setChips([
+    { label: "拆公式", action: "formula", onClick: () => askVision("formula") },
+    { label: "解释", action: "explain", onClick: () => askVision("explain") },
+    { label: "翻译图中文字", action: "translate", onClick: () => askVision("translate") },
+    { label: "审稿视角", action: "critique", onClick: () => askVision("critique") }
+  ]);
+  $("followupForm").hidden = true;
+  if (!isVisionReady(state.settings)) return showModelHint($("understandAnswer"));
+  askVision("formula");
+}
+
+function askVision(action) {
+  const ctx = state.ctx;
+  if (!ctx || ctx.kind !== "vision") return;
+  if (!isVisionReady(state.settings)) return showModelHint($("understandAnswer"));
+  ctx.action = action;
+  document.querySelectorAll("#ctxActions .chip").forEach((chip) => chip.classList.toggle("active", chip.dataset.action === action));
+  const messages = visionMessages({
+    action, image: ctx.image, paper: paperMeta(), page: ctx.page, section: ctx.section
+  });
+  streamInto($("understandAnswer"), messages, {
+    model: state.settings.visionModel,
+    onFinish: (text) => { state.lastUnderstand = text; }
+  });
+}
+
 function bindSplitter() {
   const splitter = $("splitter");
   const saved = Number(localStorage.getItem("apr-side-width"));
@@ -1072,6 +1362,9 @@ async function init() {
   bindStop();
   bindVocab();
   bindKeys();
+  bindOcr();
+  bindScope();
+  bindCrop();
   bindQa();
   bindFull();
   bindFollowup();

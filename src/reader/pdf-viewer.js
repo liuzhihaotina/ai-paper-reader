@@ -261,9 +261,60 @@ export class PdfViewer {
     return out;
   }
 
+  /** 离屏渲染整页为 JPEG（OCR 用）。maxWidth 控制发送体积。 */
+  async pageImage(pageNo, { maxWidth = 1600, quality = 0.85 } = {}) {
+    const page = await this.pdf.getPage(pageNo);
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.min(2.5, maxWidth / base.width);
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    await page.render({ canvasContext: canvas.getContext("2d", { alpha: false }), viewport }).promise;
+    const dataUrl = canvas.toDataURL("image/jpeg", quality);
+    return { mime: "image/jpeg", base64: dataUrl.split(",")[1] };
+  }
+
+  /** 把视口坐标的框选矩形裁成图片：找重叠最大的已渲染页，从其 canvas 截取。 */
+  cropRegion(rect) {
+    let best = null;
+    let bestArea = 0;
+    for (const shell of this.pagesEl.querySelectorAll(".page")) {
+      const box = shell.getBoundingClientRect();
+      const left = Math.max(rect.left, box.left);
+      const top = Math.max(rect.top, box.top);
+      const right = Math.min(rect.right, box.right);
+      const bottom = Math.min(rect.bottom, box.bottom);
+      const area = Math.max(0, right - left) * Math.max(0, bottom - top);
+      if (area > bestArea) {
+        bestArea = area;
+        best = { shell, box, left, top, right, bottom };
+      }
+    }
+    if (!best || bestArea < 100) return null;
+    const canvas = best.shell.querySelector("canvas");
+    if (!canvas) return null;
+    const ratio = canvas.width / best.box.width;
+    const sx = Math.max(0, (best.left - best.box.left) * ratio);
+    const sy = Math.max(0, (best.top - best.box.top) * ratio);
+    const sw = Math.min(canvas.width - sx, (best.right - best.left) * ratio);
+    const sh = Math.min(canvas.height - sy, (best.bottom - best.top) * ratio);
+    if (sw < 4 || sh < 4) return null;
+    const out = document.createElement("canvas");
+    out.width = Math.floor(sw);
+    out.height = Math.floor(sh);
+    out.getContext("2d").drawImage(canvas, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    const dataUrl = out.toDataURL("image/png");
+    return {
+      page: Number(best.shell.dataset.page),
+      image: { mime: "image/png", base64: dataUrl.split(",")[1] },
+      dataUrl
+    };
+  }
+
   bindSelection() {
     this.pagesEl.addEventListener("dblclick", (event) => {
-      const pageEl = event.target.closest?.(".page");
+      const pageEl = event.target.closest?.(".page, .ocr-block");
       if (!pageEl) return;
       window.setTimeout(() => {
         const selection = window.getSelection();
@@ -288,7 +339,7 @@ export class PdfViewer {
         if (!selection || selection.isCollapsed || text.length < 2) return;
         // 双击取词已经由 dblclick 处理，单个 token 不再弹选区工具条。
         if (!/\s/.test(text) && text.length <= 40) return;
-        const anchor = selection.anchorNode?.parentElement?.closest?.(".page");
+        const anchor = selection.anchorNode?.parentElement?.closest?.(".page, .ocr-block");
         if (!anchor) return;
         const page = Number(anchor.dataset.page);
         this.onSelection({

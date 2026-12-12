@@ -173,9 +173,7 @@ export function ocrMessages({ image }) {
 
 /** 框选区域（公式/图表）→ 多模态解释。 */
 export function visionMessages({ action = "interpret", image, paper, page, section, chunks = [] }) {
-  const task = action === "recreate"
-    ? "把这张图复原为中文版。输出要求（严格遵守）：只输出一个完整、闭合的 \`\`\`svg 代码块，代码块之外禁止任何文字（无标题/无解释/无注释/无总结）。SVG 重绘原图：保持子图布局/坐标轴/刻度/图例/曲线趋势/柱状数值/编号，仅把英文文字替换为准确中文术语（保留必要英文缩写）；元素≤200 个但必须包含原图全部子图与数据系列（曲线/柱状/数值/图例/箭头），布局比例接近原图，不得省略下方结果图；原图不清处在 SVG 内用中文小字标「原图不清」。"
-    : (SELECTION_TASKS[action] || SELECTION_TASKS.interpret);
+  const task = SELECTION_TASKS[action] || SELECTION_TASKS.interpret;
   const system = `${READER_ROLE}
 用户从论文 PDF 里框选了一块区域（图、公式或排版复杂的段落），截图附在消息里。
 ${task}
@@ -205,27 +203,3 @@ export function ocrTextToParagraphs(text) {
     .filter((part) => part.length > 1);
 }
 
-/** 抹字回填：只返回文字框+译文 JSON，供 canvas 在原图像素上抹除+回填。 */
-export function inpaintMessages({ image }) {
-  return [
-    {
-      role: "system",
-      content: "你是论文图片文字定位与翻译器。只输出一个 JSON 数组（可用 ```json 围栏），每项仅 {\"box\":[x1,y1,x2,y2],\"zh\":\"中文译文\"}（不要 en 字段以省长度）。box 用 0-1000 归一化坐标（相对整张图）。覆盖图中所有英文文本：子图标题/面板标题/坐标轴名/刻度标签/图例/注释/框内文字/按钮文字，小字也要列；纯数字/单位/公式/模型缩写不列。译文准确简洁、符合学术术语。不要输出任何其它文字。"
-    },
-    {
-      role: "user",
-      content: [
-        { type: "text", text: "定位并翻译这张图中的英文文字：" },
-        { type: "image", mime: image.mime || "image/png", base64: image.base64 }
-      ]
-    }
-  ];
-}
-
-/** 批量翻译 OCR 文本行：按序返回 zh JSON 数组。 */
-export function batchTranslateMessages(lines) {
-  return [
-    { role: "system", content: "你是学术论文图注翻译器。输入为 JSON 数组 [{\"i\":序号,\"en\":原文}]。只输出 JSON 数组 [{\"i\":序号,\"zh\":译文}]，逐条译为准确简洁的中文学术术语（含引号内指令句）；纯数字/单位/模型缩写原样保留。序号必须与输入一一对应。不要输出其它文字。" },
-    { role: "user", content: JSON.stringify(lines.map((en, i) => ({ i, en }))) }
-  ];
-}

@@ -696,62 +696,26 @@ async function main() {
   if (mock.requests.length <= reqBefore) throw new Error("重新生成没有调用模型");
   log("解读缓存 + 显式重新生成通过");
 
-  // 4.21 复原中文图：独立标签，只输出 SVG 重绘不讲解
-  const rcPage = await browser.newPage();
-  await rcPage.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
-  await rcPage.evaluate(async (baseUrl) => {
-    await chrome.storage.local.clear();
-    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, chatVisionFailed: false, visionModel: "", embedEnabled: false, figureOcrUrl: baseUrl } });
-  }, mock.baseUrl);
-  await rcPage.reload({ waitUntil: "domcontentloaded" });
-  await (await rcPage.$("#fileInput")).uploadFile(pdfPath);
-  await rcPage.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
-  await rcPage.click("#cropBtn");
-  const rcPane = await (await rcPage.$("#pdfPane")).boundingBox();
-  await rcPage.mouse.move(rcPane.x + 120, rcPane.y + 260);
-  await rcPage.mouse.down();
-  await rcPage.mouse.move(rcPane.x + 420, rcPane.y + 330, { steps: 6 });
-  await rcPage.mouse.up();
-  await rcPage.waitForFunction(() => document.querySelector("#understandAnswer").textContent.length > 20, { timeout: 30000 });
-  await rcPage.evaluate(() => { [...document.querySelectorAll("#ctxActions .chip")].find((c) => c.textContent === "复原中文图")?.click(); });
-  await rcPage.waitForFunction(() => document.querySelector("#understandAnswer img.recreate-img"), { timeout: 30000 });
-  const imgOk = await rcPage.$eval("#understandAnswer img.recreate-img", (n) => n.src.startsWith("data:image/png") && n.naturalWidth > 0);
-  if (!imgOk) throw new Error("抹字回填结果图无效");
-  const recreateText = await rcPage.$eval("#understandAnswer", (n) => n.textContent);
-  if (/图在证明什么|逐块|支撑论文/.test(recreateText)) throw new Error("复原模式混入讲解");
-  const regenVisible = await rcPage.$eval("#regenVision", (n) => !n.hidden);
-  if (!regenVisible) throw new Error("重新解读按钮不可见");
-  await rcPage.close();
-  log("复原中文图 + 独立重新解读按钮通过");
-
-  // 4.22 复原图截断→整体重画精简版, 只图无文
-  const rc2 = await browser.newPage();
-  await rc2.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
-  await rc2.evaluate(async (baseUrl) => {
-    await chrome.storage.local.clear();
-    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, chatVisionFailed: false, visionModel: "", embedEnabled: false } });
-  }, mock.baseUrl);
-  await rc2.reload({ waitUntil: "domcontentloaded" });
-  await (await rc2.$("#fileInput")).uploadFile(pdfPath);
-  await rc2.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
-  await rc2.click("#cropBtn");
-  const rc2Pane = await (await rc2.$("#pdfPane")).boundingBox();
-  await rc2.mouse.move(rc2Pane.x + 120, rc2Pane.y + 260);
-  await rc2.mouse.down();
-  await rc2.mouse.move(rc2Pane.x + 420, rc2Pane.y + 330, { steps: 6 });
-  await rc2.mouse.up();
-  await rc2.waitForFunction(() => document.querySelector("#understandAnswer").textContent.length > 20, { timeout: 30000 });
-  mock.setTruncateOnce(true);
-  await rc2.evaluate(() => { [...document.querySelectorAll("#ctxActions .chip")].find((c) => c.textContent === "复原中文图")?.click(); });
-  await rc2.waitForFunction(() => document.querySelector("#understandAnswer img.recreate-img"), { timeout: 30000 });
-  await new Promise((r) => setTimeout(r, 800));
-  const txt22 = await rc2.$eval("#understandAnswer", (n) => n.textContent.replace(/\s+/g, ""));
-  if (txt22.length > 40) throw new Error(`复原输出混入文本：${txt22.slice(0, 60)}`);
-  if (await rc2.$("#understandAnswer .trunc-note")) throw new Error("重画后仍留截断提示");
-  if (!mock.requests.some((r) => r.body.max_tokens === 16000)) throw new Error("复原没有用大上限请求");
-  mock.setTruncateOnce(false);
-  await rc2.close();
-  log("复原图截断整体重画 + 只图无文通过");
+  // 4.21 涂抹翻译：拖抹正文 → 高亮 + 侧边栏翻译
+  await page.click('.tab[data-tab="understand"]');
+  await page.click("#paintBtn");
+  const target = await page.evaluate(() => {
+    const span = [...document.querySelectorAll('.page[data-page="1"] .textLayer span')].find((n) => /propose/.test(n.textContent));
+    const r = span.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+  await page.mouse.move(target.x - 5, target.y + target.h / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.w + 60, target.y + target.h / 2, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForSelector(".paint-hl", { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector("#understandAnswer").textContent.trim().length > 5, { timeout: 30000 });
+  const kindLabel = await page.$eval("#ctxKind", (n) => n.textContent);
+  if (kindLabel !== "涂抹") throw new Error(`上下文类型不对：${kindLabel}`);
+  await page.click("#clearPaint");
+  const hlLeft = await page.$$eval(".paint-hl", (n) => n.length);
+  if (hlLeft !== 0) throw new Error("清除涂抹无效");
+  log("涂抹翻译 + 清除通过");
 
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();

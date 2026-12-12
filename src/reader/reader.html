@@ -24,6 +24,8 @@
         <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
         <button class="btn" id="tocBtn" hidden title="论文目录">目录</button>
         <button class="btn" id="cropBtn" hidden title="框选公式/图表区域，发给视觉模型">框选</button>
+        <button class="btn" id="paintBtn" hidden title="涂抹文字（含正文），侧边栏显示翻译">涂抹</button>
+        <button class="btn" id="clearPaint" hidden title="清除涂抹痕迹">清除涂抹</button>
         <div class="page-nav" hidden id="pageNav">
           <button class="icon-btn" id="prevPage" title="上一页">‹</button>
           <input id="pageInput" class="page-input" type="text" inputmode="numeric" value="1"
@@ -249,7 +251,6 @@
                 <button class="btn" type="button" id="fsForget" hidden>取消目录</button>
               </div>
               <label class="field inline"><input type="checkbox" id="autoContinue" checked><span>输出截断时自动续写（最多 3 轮）</span></label>
-              <label class="field"><span>本地图文字 OCR 服务（可选，精确框；留空回退视觉模型框）</span><input id="figureOcrUrl" placeholder="http://127.0.0.1:8766"></label>
               <label class="field inline"><input type="checkbox" id="fsAuto" checked><span>自动同步当前论文</span></label>
               <label class="field inline"><input type="checkbox" id="fsIncludePdf"><span>镜像时复制原文 PDF（占空间）</span></label>
               <label class="field inline"><input type="checkbox" id="fsPrimary"><span>以磁盘为主存储（PDF/译文/问答都存 D 盘，IndexedDB 只留句柄）</span></label>
@@ -303,6 +304,10 @@
     <button data-action="formula">拆公式</button>
     <button data-action="critique">审稿视角</button>
     <button class="sel-close" data-close="1" title="关闭（Esc）" aria-label="关闭">✕</button>
+  </div>
+
+  <div class="paint-overlay" id="paintOverlay" hidden>
+    <div class="crop-hint">按住拖抹文字（含正文）· 松开后侧边栏出翻译 · Esc 取消</div>
   </div>
 
   <div class="crop-overlay" id="cropOverlay" hidden>

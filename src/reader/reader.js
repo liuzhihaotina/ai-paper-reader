@@ -13,10 +13,9 @@ import { presetById } from "../core/provider.js";
 import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
 import { createRichRenderer } from "../core/math.js";
+import { collectPaintedText } from "../core/paint.js";
 import { sanitizeSvg, htmlSandboxDoc } from "../core/sanitize.js";
 import { PAPER_TOOLS, toolLoop } from "../core/tools.js";
-import { inpaintMessages, batchTranslateMessages } from "../core/context.js";
-import { parseRegions, renderInpaint, toPixelBox } from "../core/figure-inpaint.js";
 import { effectiveKind } from "../core/provider.js";
 import { contentId } from "../core/hash.js";
 import { FsSync, indexEntry } from "./fs-sync.js";
@@ -53,6 +52,8 @@ const state = {
   lastText: new WeakMap(),
   autoRounds: new WeakMap(),
   recreateRetries: new WeakMap(),
+  paintMode: false,
+  paintHl: [],
   scannedPages: [],
   ocrBusy: false,
   ocrCancel: false,
@@ -218,10 +219,10 @@ function onStatusSafe(container, status) {
 }
 
 /** 带工具循环的富回答：模型可 read_paper / fetch_url；无工具时退回流式。 */
-async function runRich(container, messages, { target, tools, onFinish, baseText = "", auto = false, maxTokens, svgOnly = false } = {}) {
+async function runRich(container, messages, { target, tools, onFinish, baseText = "", auto = false, maxTokens } = {}) {
   state.lastMsgs.set(container, messages);
   state.lastOpts.set(container, { target, tools, onFinish });
-  if (!tools && !svgOnly) return streamInto(container, messages, { target, onFinish, baseText, auto });
+  if (!tools) return streamInto(container, messages, { target, onFinish, baseText, auto });
   state.streams.get(container)?.abort();
   const controller = new AbortController();
   state.streams.set(container, controller);
@@ -255,12 +256,11 @@ async function runRich(container, messages, { target, tools, onFinish, baseText 
         onStatus: (status) => { container.innerHTML = (baseText ? renderRich(baseText) : "") + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
       });
     }
-    let text = result.text;
-    if (svgOnly) text = extractSvgOnly(text) || text;
+    const text = result.text;
     container.innerHTML = renderRich(baseText + text) || `<p class="muted">模型没有返回内容。</p>`;
     fitAsciiArt(container);
     state.lastText.set(container, baseText + text);
-    if (result.truncated && !svgOnly) await maybeAutoContinue(container, true);
+    if (result.truncated) await maybeAutoContinue(container, true);
     onFinish?.(text);
     return text;
   } catch (error) {
@@ -356,7 +356,6 @@ function fillSettings() {
   $("temperatureInput").value = String(settings.temperature);
   $("maxTokensInput").value = String(settings.maxTokens);
   $("autoContinue").checked = settings.autoContinue !== false;
-  $("figureOcrUrl").value = settings.figureOcrUrl || "";
   $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
   $("embedEnabled").checked = settings.embedEnabled;
@@ -393,7 +392,6 @@ async function saveSettings({ silent = false } = {}) {
     temperature: Number($("temperatureInput").value),
     maxTokens: Number($("maxTokensInput").value),
     autoContinue: $("autoContinue").checked,
-    figureOcrUrl: $("figureOcrUrl").value,
     autoOpenPdf: $("autoOpenPdf").checked,
     targetLang: $("targetLangSelect").value,
     embedEnabled: $("embedEnabled").checked,
@@ -518,6 +516,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true, sou
       .filter((page) => (page.paragraphs || []).reduce((sum, p) => sum + (p.text?.length || 0), 0) < 20)
       .map((page) => page.page);
     $("cropBtn").hidden = false;
+    $("paintBtn").hidden = false;
     populateScope();
     updateOcrBanner();
     await restoreOcrCache();
@@ -571,6 +570,8 @@ function resetPanels() {
   $("tocBtn").hidden = true;
   $("noTextBanner").hidden = true;
   $("cropBtn").hidden = true;
+  $("paintBtn").hidden = true;
+  clearPaint();
   $("ctxThumb").hidden = true;
   exitCrop();
   state.scannedPages = [];
@@ -662,7 +663,7 @@ function showContextCard({ kind, title, page, section, sentence }) {
   $("ctxThumb").hidden = true;
   $("ctxCard").hidden = false;
   $("ctxEmpty").hidden = true;
-  $("ctxKind").textContent = kind === "word" ? "词" : kind === "vision" ? "截图" : "选区";
+  $("ctxKind").textContent = kind === "word" ? "词" : kind === "vision" ? "截图" : kind === "paint" ? "涂抹" : "选区";
   $("ctxLoc").textContent = `第 ${page} 页${section ? ` · ${section}` : ""}`;
   $("ctxTitle").textContent = title;
   $("ctxSentence").textContent = sentence || "";
@@ -720,11 +721,11 @@ function askWord(extra) {
 }
 
 function runSelection(action, payload) {
-  state.ctx = { kind: "selection", action, ...payload };
+  state.ctx = { kind: payload.kind || "selection", action, ...payload };
   hideToolbar();
   activateTab("understand");
   const title = payload.text.length > 60 ? `${payload.text.slice(0, 60)}…` : payload.text;
-  showContextCard({ kind: "selection", title, page: payload.page, section: payload.section, sentence: payload.paragraph?.slice(0, 220) });
+  showContextCard({ kind: payload.kind || "selection", title, page: payload.page, section: payload.section, sentence: payload.paragraph?.slice(0, 220) });
   setChips([
     { label: "翻译", onClick: () => askSelection("translate") },
     { label: "解释", onClick: () => askSelection("explain") },
@@ -1467,6 +1468,109 @@ function exitCrop() {
   state.cropMode = false;
 }
 
+/* ---------------- 涂抹翻译 ---------------- */
+
+function enterPaint() {
+  if (!state.viewer?.pdf) return toast("先打开一篇论文");
+  const box = $("pdfPane").getBoundingClientRect();
+  const overlay = $("paintOverlay");
+  overlay.style.left = `${box.left}px`;
+  overlay.style.top = `${box.top}px`;
+  overlay.style.width = `${box.width}px`;
+  overlay.style.height = `${box.height}px`;
+  overlay.hidden = false;
+  state.paintMode = true;
+  $("paintBtn").classList.add("active");
+}
+
+function exitPaint() {
+  $("paintOverlay").hidden = true;
+  state.paintMode = false;
+  $("paintBtn").classList.remove("active");
+}
+
+function clearPaint() {
+  for (const div of document.querySelectorAll(".paint-hl")) div.remove();
+  state.paintHl = [];
+  $("clearPaint").hidden = true;
+}
+
+function renderPaintHighlights(hits) {
+  for (const hit of hits) {
+    const shell = document.querySelector(`.page[data-page="${hit.page}"]`);
+    if (!shell) continue;
+    const box = shell.getBoundingClientRect();
+    const div = document.createElement("div");
+    div.className = "paint-hl";
+    div.style.left = `${hit.rect.x - box.left}px`;
+    div.style.top = `${hit.rect.y - box.top}px`;
+    div.style.width = `${hit.rect.w}px`;
+    div.style.height = `${hit.rect.h}px`;
+    shell.append(div);
+  }
+  state.paintHl = hits;
+  $("clearPaint").hidden = !hits.length;
+}
+
+function bindPaint() {
+  $("paintBtn").addEventListener("click", () => {
+    if (state.paintMode) exitPaint();
+    else enterPaint();
+  });
+  $("clearPaint").addEventListener("click", clearPaint);
+  const overlay = $("paintOverlay");
+  let strokes = [];
+  let last = null;
+  const toLocal = (event) => {
+    const box = overlay.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  };
+  overlay.addEventListener("pointerdown", (event) => {
+    strokes = [];
+    last = { x: event.clientX, y: event.clientY };
+    overlay.setPointerCapture(event.pointerId);
+  });
+  overlay.addEventListener("pointermove", (event) => {
+    if (!last) return;
+    const x = Math.min(last.x, event.clientX);
+    const y = Math.min(last.y, event.clientY);
+    const w = Math.abs(event.clientX - last.x);
+    const h = Math.abs(event.clientY - last.y);
+    if (w + h > 2) strokes.push({ x, y, w: Math.max(w, 12), h: Math.max(h, 12) });
+    last = { x: event.clientX, y: event.clientY };
+  });
+  overlay.addEventListener("pointerup", (event) => {
+    if (!last) return;
+    last = null;
+    exitPaint();
+    if (!strokes.length) return;
+    const spans = [];
+    for (const span of document.querySelectorAll(".page .textLayer span")) {
+      const shell = span.closest(".page");
+      const rect = span.getBoundingClientRect();
+      const text = span.textContent || "";
+      if (!text.trim() || rect.width < 1) continue;
+      spans.push({ page: Number(shell.dataset.page), text, rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height } });
+    }
+    const { text, hits } = collectPaintedText(spans, strokes);
+    if (!text) return toast("涂抹区域没有文字");
+    renderPaintHighlights(hits);
+    const page = hits[0]?.page || 1;
+    const located = state.viewer.locatePage(page, text.slice(0, 40));
+    runSelection("translate", {
+      kind: "paint",
+      text,
+      page,
+      section: located.section || "",
+      paragraph: located.paragraph || text,
+      rect: { left: event.clientX, top: event.clientY, right: event.clientX, bottom: event.clientY }
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.paintMode) exitPaint();
+  });
+}
+
 function bindCrop() {
   $("cropBtn").addEventListener("click", () => {
     if (state.cropMode) exitCrop();
@@ -1527,7 +1631,6 @@ function runVision({ page, image, dataUrl }) {
   $("ctxThumb").hidden = false;
   setChips([
     { label: "解读", action: "interpret", title: "结构化全面解读：判类型→逐块讲→支撑论点/局限", onClick: () => askVision("interpret") },
-    { label: "复原中文图", action: "inpaint", title: "原图像素抹字+原位回填中文, 保真最高", onClick: () => askVision("inpaint") },
     { label: "审稿视角", action: "critique", onClick: () => askVision("critique") }
   ]);
   $("regenVision").hidden = false;
@@ -1535,167 +1638,6 @@ function runVision({ page, image, dataUrl }) {
   $("followupInput").placeholder = "结合这张图追问…";
   if (!isVisionReady(state.settings)) return showModelHint($("understandAnswer"));
   askVision("interpret");
-}
-
-/** 优先本地 OCR 服务给精确像素框 + LLM 批量翻译；不可用回退 null。 */
-async function ocrRegions(ctx, signal) {
-  const base = String(state.settings.figureOcrUrl || "").replace(/\/+$/, "");
-  if (!base) return null;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const onAbort = () => controller.abort();
-    signal?.addEventListener("abort", onAbort, { once: true });
-    const res = await fetch(`${base}/ocr`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: ctx.image.base64 }),
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
-    if (!res.ok) return null;
-    const data = await res.json();
-    const list = Array.isArray(data.regions) ? data.regions : [];
-    const ocr = list
-      .filter((r) => Array.isArray(r.box) && r.box.length === 4 && r.text)
-      .map((r) => ({ px: { x: r.box[0], y: r.box[1], w: r.box[2] - r.box[0], h: r.box[3] - r.box[1] }, en: String(r.text) }));
-    if (!ocr.length) return [];
-    const zhRaw = await state.client.ask(batchTranslateMessages(ocr.map((r) => r.en)), { signal, maxTokens: 8192 });
-    const zhMap = parseJsonPairs(zhRaw);
-    return ocr
-      .map((r, i) => ({ px: r.px, en: r.en, zh: (zhMap.get(i) || zhMap.get(String(i)) || "").trim() }))
-      .filter((r) => r.zh && r.zh !== r.en);
-  } catch {
-    return null;
-  }
-}
-
-function parseJsonPairs(text) {
-  const map = new Map();
-  const source = String(text || "");
-  const start = source.indexOf("[");
-  const end = source.lastIndexOf("]");
-  const candidate = start >= 0 && end > start ? source.slice(start, end + 1) : source;
-  try {
-    const list = JSON.parse(candidate);
-    if (Array.isArray(list)) {
-      for (const item of list) if (item && item.i !== undefined) map.set(item.i, String(item.zh || ""));
-      return map;
-    }
-  } catch { /* 截断容错 */ }
-  for (const match of candidate.matchAll(/\{[^{}]*\}/g)) {
-    try {
-      const item = JSON.parse(match[0]);
-      if (item && item.i !== undefined) map.set(item.i, String(item.zh || ""));
-    } catch { /* skip */ }
-  }
-  return map;
-}
-
-function parseJsonStrings(text) {
-  const source = String(text || "");
-  const start = source.indexOf("[");
-  const end = source.lastIndexOf("]");
-  if (start >= 0 && end > start) {
-    try {
-      const list = JSON.parse(source.slice(start, end + 1));
-      if (Array.isArray(list)) return list.map(String);
-    } catch { /* 截断容错 below */ }
-  }
-  return [...source.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
-}
-
-/** 抹字回填：模型给框+译文 → canvas 原图抹字回填 → 只展示结果图。 */
-async function runInpaint(ctx, key, force) {
-  const container = $("understandAnswer");
-  if (!force) {
-    const cached = await getTranslation(key).catch(() => "");
-    if (cached) {
-      container.innerHTML = inpaintHtml(cached);
-      state.lastText.set(container, cached);
-      return cached;
-    }
-  }
-  state.streams.get(container)?.abort();
-  const controller = new AbortController();
-  state.streams.set(container, controller);
-  container.classList.add("streaming");
-  container.innerHTML = `<p class="muted">AI 定位图中文字…</p>`;
-  toggleStopButtons();
-  try {
-    let regions = await ocrRegions(ctx, controller.signal);
-    if (!regions) {
-      const askOnce = () => state.client.ask(inpaintMessages({ image: ctx.image }), { target: "vision", signal: controller.signal, maxTokens: Math.max(state.settings.maxTokens || 8192, 16000) });
-      let raw = await askOnce();
-      regions = parseRegions(raw);
-      if (!regions.length) {
-      // 零结果：可能是 JSON 截断/漏检，换更强制的措辞重试一次
-        raw = await state.client.ask([
-          ...inpaintMessages({ image: ctx.image }),
-          { role: "user", content: "上次没有返回任何文字框。请逐块扫描整张图（含小字/刻度/图例），务必返回非空 JSON 数组；若确实无英文才返回 []。" }
-        ], { target: "vision", signal: controller.signal, maxTokens: Math.max(state.settings.maxTokens || 8192, 16000) });
-        regions = parseRegions(raw);
-      }
-    }
-    if (!regions.length) {
-      container.innerHTML = `<img class="recreate-img" src="${ctx.dataUrl}" alt="原图"><p class="muted">未检测到需翻译的英文文字，展示原图。</p>`;
-      return "";
-    }
-    container.innerHTML = `<p class="muted">抹字回填中（${regions.length} 处）…</p>`;
-    let out = await renderInpaint(ctx.dataUrl, regions);
-    // 二次扫描：在结果图上找仍为英文的残留/漏检，补抹（最多 2 轮）
-    for (let pass = 0; pass < 2; pass += 1) {
-      container.innerHTML = `<p class="muted">补抹残留英文（第 ${pass + 1} 轮）…</p>`;
-      const ocrMore = await ocrRegions({ dataUrl: out, image: { mime: "image/png", base64: out.split(",")[1] } }, controller.signal);
-      if (ocrMore && ocrMore.length) {
-        out = await renderInpaint(out, ocrMore);
-        continue;
-      }
-      const extra = await state.client.ask([
-        ...inpaintMessages({ image: { mime: "image/png", base64: out.split(",")[1] } }),
-        { role: "user", content: "只列出这张图中仍为英文的文本框与译文；若已无英文返回 []。" }
-      ], { target: "vision", signal: controller.signal, maxTokens: Math.max(state.settings.maxTokens || 8192, 8192) });
-      const more = parseRegions(extra);
-      if (!more.length) break;
-      // 只补抹与首轮不重叠的区域，避免叠字
-      const fresh = more.filter((r) => !regions.some((k) => {
-        const a = toPixelBox(r.box, 1000, 1000);
-        const b = toPixelBox(k.box, 1000, 1000);
-        const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
-        const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-        return ix * iy > 0.2 * Math.min(a.w * a.h, b.w * b.h);
-      }));
-      if (!fresh.length) break;
-      out = await renderInpaint(out, fresh);
-    }
-    container.innerHTML = inpaintHtml(out);
-    state.lastText.set(container, out);
-    putTranslation(key, out).catch(() => {});
-    return out;
-  } catch (error) {
-    if (error?.name === "AbortError") return "";
-    container.innerHTML = `<p class="answer-error">${escapeHtml(error.message)}</p><p class="muted"></p>`;
-    return "";
-  } finally {
-    container.classList.remove("streaming");
-    if (state.streams.get(container) === controller) state.streams.delete(container);
-    toggleStopButtons();
-  }
-}
-
-function inpaintHtml(dataUrl) {
-  return `<img class="recreate-img" src="${dataUrl}" alt="复原中文图"><div class="img-tools"><a class="link-btn" href="${dataUrl}" download="figure-zh.png">下载图</a></div>`;
-}
-
-/** 只取 SVG（围栏或裸），丢弃任何散文。 */
-function extractSvgOnly(text) {
-  const source = String(text || "");
-  const fenced = source.match(/```svg[^\n]*\n([\s\S]*?)```/i);
-  if (fenced) return "```svg\n" + fenced[1] + "```";
-  const raw = source.match(/<svg[\s\S]*?<\/svg>/i);
-  if (raw) return raw[0];
-  return ""; // 未闭合视为不完整, 触发整体重画
 }
 
 function visionCacheKey(ctx, action) {
@@ -1710,7 +1652,6 @@ async function askVision(action, force = false) {
   ctx.action = action;
   document.querySelectorAll("#ctxActions .chip").forEach((chip) => chip.classList.toggle("active", chip.dataset.action === action));
   const key = visionCacheKey(ctx, action);
-  if (action === "inpaint") return runInpaint(ctx, key, force);
   if (!force) {
     const cached = await getTranslation(key).catch(() => "");
     if (cached) {
@@ -1732,12 +1673,9 @@ async function askVision(action, force = false) {
   const messages = visionMessages({
     action, image: ctx.image, paper: paperMeta(), page: ctx.page, section: ctx.section, chunks: nearby
   });
-  const recreate = action === "recreate";
   runRich($("understandAnswer"), messages, {
     target: "vision",
-    tools: recreate ? null : toolsFor("vision"),
-    maxTokens: recreate ? Math.max(state.settings.maxTokens || 8192, 16000) : undefined,
-    svgOnly: recreate,
+    tools: toolsFor("vision"),
     onFinish: (text) => {
       state.lastUnderstand = text;
       if (text) putTranslation(key, text).catch(() => {});
@@ -2017,6 +1955,7 @@ async function init() {
   bindToc();
   bindStop();
   bindRegen();
+  bindPaint();
   bindContinue();
   bindVocab();
   bindKeys();

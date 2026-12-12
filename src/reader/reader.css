@@ -615,6 +615,19 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border: 1px solid var(--line); border-radius: 6px; margin: 6px 0;
 }
 
+.paint-overlay {
+  position: fixed; z-index: 70;
+  cursor: crosshair;
+  background: rgba(250, 204, 21, .08);
+}
+.paint-hl {
+  position: absolute;
+  background: rgba(250, 204, 21, .38);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+.btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
 .crop-overlay {
   position: fixed; z-index: 70;
   cursor: crosshair;

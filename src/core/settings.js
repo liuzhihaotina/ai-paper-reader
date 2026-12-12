@@ -25,7 +25,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   chatVisionFailed: false,
   fsAuto: true,
   fsIncludePdf: false,
-  figureOcrUrl: "http://127.0.0.1:8766",
   autoContinue: true,
   fsPrimary: false,
   idbKeep: 30,

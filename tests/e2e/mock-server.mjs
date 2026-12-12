@@ -167,6 +167,12 @@ function answerFor(body, { refuseVision = false } = {}) {
       "",
       "```html",
       "<figure><table><tr><th>项</th><th>值</th></tr><tr><td>d_k</td><td>64</td></tr></table><figcaption>表 1</figcaption></figure>",
+      "```",
+      "",
+      "```",
+      "┌──────────────┬──────────────┐",
+      "│ (a) 指令树   │ (b) Agent    │",
+      "└──────────────┴──────────────┘",
       "```"
     ].join("\n");
   }

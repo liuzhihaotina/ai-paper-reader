@@ -64,3 +64,12 @@ test("无语言/xml 代码块里的 SVG 也渲染", () => {
   assert.match(d, /print\(1\)/);
   assert.ok(!d.includes("iframe"));
 });
+
+test("字符画识别为 ascii 块", async () => {
+  const { isAsciiArt } = await import("../src/core/math.js");
+  const art = "┌───┬───┐\n│ a │ b │\n└───┴───┘";
+  assert.equal(isAsciiArt(art), true);
+  assert.equal(isAsciiArt("print(1)\nprint(2)\nprint(3)"), false);
+  const html = render("```\n" + art + "\n```");
+  assert.match(html, /pre class="ascii-art"/);
+});

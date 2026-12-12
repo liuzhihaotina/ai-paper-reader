@@ -8,6 +8,15 @@ const MATH_RE = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^$
 const FENCE_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g;
 const RICH_FENCE_RE = /```(svg|html)[^\n]*\n([\s\S]*?)```/gi;
 const RAW_SVG_RE = /<svg[\s\S]*?<\/svg>/gi;
+const BOX_CHARS = /[─│┌┐└┘├┤┬┴┼━┃┏┓┗┛┣┫┳┻╋═║╔╗╚╝╠╣╦╩╬+\-|]{3,}/;
+
+/** 字符画：多行且含大量框线字符。 */
+export function isAsciiArt(text) {
+  const lines = String(text || "").split("\n").filter((l) => l.trim());
+  if (lines.length < 3) return false;
+  const boxy = lines.filter((l) => BOX_CHARS.test(l)).length;
+  return boxy / lines.length > 0.5;
+}
 
 /**
  * 富讲解渲染：SVG 示意图 / HTML 排版 / 数学公式 / Markdown。
@@ -32,6 +41,7 @@ export function createRichRenderer({ markdown, katex, sanitizeSvg, htmlSandboxDo
     let staged = source.replace(/```[^\n]*\n([\s\S]*?)```/g, (m, body) => {
       const t = String(body || "").trim();
       if (/^<svg[\s>]/i.test(t)) return stashRich("svg", t);
+      if (isAsciiArt(t)) return stashRich("ascii", t);
       if (/^<(html|div|table|figure|section|p|img|span|ul|ol|h[1-6])[\s>]/i.test(t)) return stashRich("html", t);
       return m;
     });
@@ -61,6 +71,9 @@ export function createRichRenderer({ markdown, katex, sanitizeSvg, htmlSandboxDo
     html = html.replace(/(<p>)?@@RICH(\d+)@@(<\/p>)?/g, (m, open, index, close) => {
       const item = rich[Number(index)];
       if (!item) return m;
+      if (item.kind === "ascii") {
+        return `<pre class="ascii-art">${item.content.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
+      }
       if (item.kind === "svg") {
         const safe = sanitizeSvg ? sanitizeSvg(item.content) : "";
         return safe || `<pre>${item.content.replace(/</g, "&lt;")}</pre>`;

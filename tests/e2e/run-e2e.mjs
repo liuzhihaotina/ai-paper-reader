@@ -357,6 +357,8 @@ async function main() {
   if (sandbox !== "") throw new Error(`iframe sandbox 应为空串：${sandbox}`);
   const tableCells = await page.$$eval("#understandAnswer table td", (n) => n.length);
   if (tableCells < 2) throw new Error("markdown 表格没渲染");
+  const asciiFit = await page.$eval("#understandAnswer pre.ascii-art", (n) => n.scrollWidth <= n.clientWidth + 1).catch(() => null);
+  if (asciiFit !== true) throw new Error(`字符画没有适配宽度：${asciiFit}`);
   const toolRound = mock.requests.find((r) => (r.body.messages || []).some((m) => m.role === "tool" && /\[p\.1/.test(String(m.content))));
   if (!toolRound) throw new Error("模型没有走 read_paper 工具循环");
   log("框选公式 → 自动探测失败回落视觉接口通过 + KaTeX 渲染 + read_paper 工具循环");

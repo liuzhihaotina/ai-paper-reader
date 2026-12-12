@@ -115,6 +115,7 @@ async function streamInto(container, messages, { onFinish, model, target, baseTe
   const paint = () => {
     scheduled = false;
     container.innerHTML = renderRich(baseText + buffer);
+    fitAsciiArt(container);
   };
 
   try {
@@ -198,6 +199,17 @@ async function maybeAutoContinue(container, truncated) {
   appendTruncation(container, state.lastText.get(container) || "");
 }
 
+/** 字符画按容器宽度自动缩字号，避免横向滚动。 */
+function fitAsciiArt(container) {
+  for (const pre of container.querySelectorAll("pre.ascii-art")) {
+    pre.style.fontSize = "12px";
+    if (pre.scrollWidth > pre.clientWidth + 1) {
+      const scale = pre.clientWidth / pre.scrollWidth;
+      pre.style.fontSize = `${Math.max(6, Math.floor(12 * scale))}px`;
+    }
+  }
+}
+
 function onStatusSafe(container, status) {
   container.innerHTML = `<p class="muted">${escapeHtml(status)}</p>`;
 }
@@ -242,6 +254,7 @@ async function runRich(container, messages, { target, tools, onFinish, baseText 
     }
     const text = result.text;
     container.innerHTML = renderRich(baseText + text) || `<p class="muted">模型没有返回内容。</p>`;
+    fitAsciiArt(container);
     state.lastText.set(container, baseText + text);
     if (result.truncated) await maybeAutoContinue(container, true);
     onFinish?.(text);

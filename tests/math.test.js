@@ -52,3 +52,15 @@ test("普通代码围栏不被当富块", () => {
   assert.match(html, /const a = 1;/);
   assert.ok(!html.includes("iframe"));
 });
+
+test("无语言/xml 代码块里的 SVG 也渲染", () => {
+  const a = render("```\n<svg viewBox='0 0 10 10'><rect/></svg>\n```");
+  assert.match(a, /data-sanitized="1"/);
+  const b = render("```xml\n<svg><circle/></svg>\n```");
+  assert.match(b, /data-sanitized="1"/);
+  const c = render("```\n<div><table><tr><td>x</td></tr></table></div>\n```");
+  assert.match(c, /iframe class="apr-html"/);
+  const d = render("```python\nprint(1)\n```");
+  assert.match(d, /print\(1\)/);
+  assert.ok(!d.includes("iframe"));
+});

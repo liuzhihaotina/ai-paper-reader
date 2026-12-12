@@ -28,8 +28,14 @@ export function createRichRenderer({ markdown, katex, sanitizeSvg, htmlSandboxDo
       return `\n\n@@RICH${rich.length - 1}@@\n\n`;
     };
 
-    // 1) 抽 svg/html 围栏与裸 svg
-    let staged = source.replace(RICH_FENCE_RE, (m, kind, body) => stashRich(kind.toLowerCase(), body));
+    // 1) 抽富块：显式 ```svg/```html，以及"无语言/其它语言但内容是 SVG/HTML"的代码块
+    let staged = source.replace(/```[^\n]*\n([\s\S]*?)```/g, (m, body) => {
+      const t = String(body || "").trim();
+      if (/^<svg[\s>]/i.test(t)) return stashRich("svg", t);
+      if (/^<(html|div|table|figure|section|p|img|span|ul|ol|h[1-6])[\s>]/i.test(t)) return stashRich("html", t);
+      return m;
+    });
+    staged = staged.replace(RICH_FENCE_RE, (m, kind, body) => stashRich(kind.toLowerCase(), body));
     staged = staged.replace(RAW_SVG_RE, (m) => stashRich("svg", m));
 
     // 2) 其余代码块原样保留，段内抽数学

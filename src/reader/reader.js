@@ -1570,10 +1570,15 @@ function bindPaint() {
     const box = overlay.getBoundingClientRect();
     return { x: event.clientX - box.left, y: event.clientY - box.top };
   };
+  const clearLive = () => {
+    for (const node of overlay.querySelectorAll(".paint-stroke")) node.remove();
+  };
   overlay.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
     strokes = [];
+    clearLive();
     last = { x: event.clientX, y: event.clientY };
-    overlay.setPointerCapture(event.pointerId);
+    try { overlay.setPointerCapture(event.pointerId); } catch { /* ignore */ }
   });
   overlay.addEventListener("pointermove", (event) => {
     if (!last) return;
@@ -1581,24 +1586,37 @@ function bindPaint() {
     const y = Math.min(last.y, event.clientY);
     const w = Math.abs(event.clientX - last.x);
     const h = Math.abs(event.clientY - last.y);
-    if (w + h > 2) strokes.push({ x, y, w: Math.max(w, 12), h: Math.max(h, 12) });
+    if (w + h > 2) {
+      const stroke = { x, y, w: Math.max(w, 12), h: Math.max(h, 12) };
+      strokes.push(stroke);
+      const local = toLocal({ clientX: x, clientY: y });
+      const div = document.createElement("div");
+      div.className = "paint-stroke";
+      div.style.left = `${local.x}px`;
+      div.style.top = `${local.y}px`;
+      div.style.width = `${stroke.w}px`;
+      div.style.height = `${stroke.h}px`;
+      overlay.append(div);
+    }
     last = { x: event.clientX, y: event.clientY };
   });
   overlay.addEventListener("pointerup", (event) => {
     if (!last) return;
     last = null;
+    clearLive();
     exitPaint();
     if (!strokes.length) return;
     const spans = [];
-    for (const span of document.querySelectorAll(".page .textLayer span")) {
-      const shell = span.closest(".page");
+    for (const span of document.querySelectorAll(".page .textLayer span, .ocr-block p")) {
+      const host = span.closest(".page, .ocr-block");
       const rect = span.getBoundingClientRect();
       const text = span.textContent || "";
       if (!text.trim() || rect.width < 1) continue;
-      spans.push({ page: Number(shell.dataset.page), text, rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height } });
+      const page = host?.dataset.page ? Number(host.dataset.page) : Number(span.closest(".page")?.dataset.page || 1);
+      spans.push({ page, text, rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height } });
     }
     const { text, hits } = collectPaintedText(spans, strokes);
-    if (!text) return toast("涂抹区域没有文字");
+    if (!text) return toast("涂抹区域没有文字（纯图片/公式请改用「框选」）", 3000);
     renderPaintHighlights(hits);
     const page = hits[0]?.page || 1;
     const located = state.viewer.locatePage(page, text.slice(0, 40));

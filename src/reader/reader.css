@@ -619,6 +619,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
   position: fixed; z-index: 70;
   cursor: crosshair;
   background: rgba(250, 204, 21, .08);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.paint-overlay * { user-select: none; -webkit-user-select: none; pointer-events: none; }
+.paint-stroke {
+  position: absolute;
+  background: rgba(250, 204, 21, .45);
+  border-radius: 2px;
+  pointer-events: none;
 }
 .paint-hl {
   position: absolute;

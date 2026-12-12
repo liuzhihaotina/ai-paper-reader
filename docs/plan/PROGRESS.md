@@ -38,7 +38,7 @@
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
 | 中文复原(抹字回填/SVG) | ❌ 回退 | | 用户放弃：密集图抹字/对齐达不到可用质量；删除 inpaint/recreate/OCR 服务全链路 |
 | 火山内容理解增强解析(选项A) | ✅ | E2E+真机 | files→responses→zip→markdown; 顺序/章节/公式以火山为准+页码回填; 按docId缓存; 真机69页25.4s章节页码正确 |
-| 涂抹翻译(拖抹正文→侧边栏纯译文) | ✅ | E2E+真机 | paint.js 笔画×文字层span求交(>25%覆盖); 黄色涂抹痕+清除; 真机正文段落译文正确 |
+| 涂抹翻译(拖抹正文→侧边栏纯译文) | ✅ | E2E+真机 | 拖抹有黄色实时笔迹; overlay user-select:none 防提示文字被选中; 支持 .ocr-block 文本; 纯图片区提示改用框选 | paint.js 笔画×文字层span求交(>25%覆盖); 黄色涂抹痕+清除; 真机正文段落译文正确 |
 | 本地OCR精确框+整框抹净+带id批量翻译 | ❌ 随复原回退 | | RapidOCR ONNX 服务(8766, PNA头)给像素框; 整框填背景抹净; 带id批量翻译防错位; 补抹轮OCR优先; 真机引号句原位中文 |
 | 抹字回填整图识别修复+删SVG入口 | ✅ | E2E+真机 | 根因整图JSON超上限截断→解析空; 紧凑JSON(去en)+16000上限+截断逐条容错+零结果重试; 删SVG重绘chip/兜底; 真机整图全面板中文回填 |
 | 复原中文图=像素抹字回填(路线A) | ✅ | E2E+真机 | 视觉模型返回 box+zh JSON→canvas 采样背景抹字+原位回填中文, 原图像素全保留; SVG重绘降为备选chip; 真机 Figure 1 标签原位替换 |
@@ -72,6 +72,7 @@
 - 2026-12-11 浮条加 ✕；点空白改 pointerdown（b2d0671）；修复 [hidden] 被 display:flex 覆盖导致浮条关不掉（9597584）。
 - 2026-12-11 页码改输入框回车跳转，越界夹取（15a8674）。
 - 2026-12-11 目录抽屉 + PDF 链接注解层（内部跳页/外部新标签）；Kairos3.2 真机验证（18a2c83）。
+- 2026-12-12 涂抹体验修复（用户"涂抹无法选中/蓝色部分不该被选中"）：paint-overlay 及子元素 user-select:none（原先拖抹会把提示文字选中变蓝）；pointerdown preventDefault；拖抹过程实时渲染黄色 .paint-stroke 笔迹（原先无任何反馈显得"选不中"）；收集范围加 .ocr-block 文本；纯图片区无文字时提示"改用框选"。真机：拖抹中 5 条笔迹、选区为空、译文正常。73 单测+E2E 全过。
 - 2026-12-12 选项A火山增强+涂抹纯译文（用户"A，此外涂抹翻译别一大堆文字就做翻译"）：core/zip.js(store/deflate 解包+zipStore)、core/volc-parse.js(files→responses→轮询→zip→md)、core/md-model.js(parseMarkdown+mergeMarkdownModel 页码回填)；设置 parseEngine auto/volc/local + volcApiKey/volcBaseUrl；openBytes 增强并缓存 volc:docId；失败回退本地。涂抹侧边栏 chips=0/追问隐藏/句预览隐藏，pure 翻译 prompt 只输出译文（禁标题/页码/前言）。真机 69 页火山解析 25.4s、章节页码正确（Abstract p1-3/Introduction p4-6）、涂抹纯译文。73 单测+E2E 双模式全过。密钥已存隐私库 volc-understanding（对话明文出现过建议轮换）。
 - 2026-12-12 回退中文复原改涂抹翻译（用户"算了回退…改成涂抹翻译,涂抹单词包括正文,侧边栏显示翻译"）：删除 figure-inpaint.js/inpaintMessages/batchTranslateMessages/figure_ocr_service.py/04_figure_ocr.sh/figureOcrUrl 设置与全部复原 chip；新增 core/paint.js collectPaintedText(笔画矩形×textLayer span 求交>25%覆盖, 按页/行/列排序拼行)、顶栏涂抹/清除涂抹按钮、paint-overlay 拖抹、paint-hl 黄色痕、侧边栏 kind=涂抹 默认 translate。阈值坑：笔画 min 6px 对高 span 覆盖率恰卡 0.3 致"没有文字"→min 12px+阈值 0.25。真机 DeepSeek 涂抹正文段落译文正确。69 单测+E2E 全过。
 - 2026-12-12 抹字质量攻坚（用户"没抹干净/位置不对齐"）：VLM grounding 密集图不可靠→接本地 RapidOCR(ONNX CPU) 服务 scripts/figure_ocr_service.py:8766 给精确像素框（需 Access-Control-Allow-Private-Network 头否则扩展页预检被拦）；抹字改整框填背景色（像素阈值会留浅字尾）；坏框过滤+重叠去重+同行合并+本地紧包围盒精炼；批量翻译改带 id 防顺序错位（zh[i] 兜底回 en 曾致引号句不翻）；补抹轮 OCR 优先（中文行 zh==en 自动跳过）。真机：左面板全中文对齐、引号指令句原位中文；残留少量艺术字/连字（OCR 漏检合并）属检测上限。68 单测+E2E 双模式全过。启动: bash src/command/04_figure_ocr.sh。

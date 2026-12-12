@@ -15,6 +15,8 @@ import { normalizePdfUrl } from "../core/url.js";
 import { createRichRenderer } from "../core/math.js";
 import { sanitizeSvg, htmlSandboxDoc } from "../core/sanitize.js";
 import { PAPER_TOOLS, toolLoop } from "../core/tools.js";
+import { inpaintMessages } from "../core/context.js";
+import { parseRegions, renderInpaint } from "../core/figure-inpaint.js";
 import { effectiveKind } from "../core/provider.js";
 import { contentId } from "../core/hash.js";
 import { FsSync, indexEntry } from "./fs-sync.js";
@@ -294,6 +296,11 @@ function bindRegen() {
 
 function bindContinue() {
   document.addEventListener("click", (event) => {
+    const svgfb = event.target.closest("[data-svgfallback]");
+    if (svgfb) {
+      askVision("recreate", true);
+      return;
+    }
     const regen = event.target.closest("[data-regen]");
     if (regen) {
       askVision(state.ctx?.action || "interpret", true);
@@ -1523,7 +1530,8 @@ function runVision({ page, image, dataUrl }) {
   $("ctxThumb").hidden = false;
   setChips([
     { label: "解读", action: "interpret", title: "结构化全面解读：判类型→逐块讲→支撑论点/局限", onClick: () => askVision("interpret") },
-    { label: "复原中文图", action: "recreate", title: "SVG 重绘原图, 仅英译中, 不讲解", onClick: () => askVision("recreate") },
+    { label: "复原中文图", action: "inpaint", title: "原图像素抹字+原位回填中文, 保真最高", onClick: () => askVision("inpaint") },
+    { label: "SVG重绘", action: "recreate", title: "矢量重绘原图(备选), 仅英译中", onClick: () => askVision("recreate") },
     { label: "审稿视角", action: "critique", onClick: () => askVision("critique") }
   ]);
   $("regenVision").hidden = false;
@@ -1531,6 +1539,51 @@ function runVision({ page, image, dataUrl }) {
   $("followupInput").placeholder = "结合这张图追问…";
   if (!isVisionReady(state.settings)) return showModelHint($("understandAnswer"));
   askVision("interpret");
+}
+
+/** 抹字回填：模型给框+译文 → canvas 原图抹字回填 → 只展示结果图。 */
+async function runInpaint(ctx, key, force) {
+  const container = $("understandAnswer");
+  if (!force) {
+    const cached = await getTranslation(key).catch(() => "");
+    if (cached) {
+      container.innerHTML = inpaintHtml(cached);
+      state.lastText.set(container, cached);
+      return cached;
+    }
+  }
+  state.streams.get(container)?.abort();
+  const controller = new AbortController();
+  state.streams.set(container, controller);
+  container.classList.add("streaming");
+  container.innerHTML = `<p class="muted">AI 定位图中文字…</p>`;
+  toggleStopButtons();
+  try {
+    const raw = await state.client.ask(inpaintMessages({ image: ctx.image }), { target: "vision", signal: controller.signal, maxTokens: Math.max(state.settings.maxTokens || 8192, 4096) });
+    const regions = parseRegions(raw);
+    if (!regions.length) {
+      container.innerHTML = `<img class="recreate-img" src="${ctx.dataUrl}" alt="原图"><p class="muted">未检测到需翻译的英文文字，展示原图。<button class="link-btn" data-svgfallback="1">改用 SVG 重绘</button></p>`;
+      return "";
+    }
+    container.innerHTML = `<p class="muted">抹字回填中（${regions.length} 处）…</p>`;
+    const out = await renderInpaint(ctx.dataUrl, regions);
+    container.innerHTML = inpaintHtml(out);
+    state.lastText.set(container, out);
+    putTranslation(key, out).catch(() => {});
+    return out;
+  } catch (error) {
+    if (error?.name === "AbortError") return "";
+    container.innerHTML = `<p class="answer-error">${escapeHtml(error.message)}</p><p class="muted"><button class="link-btn" data-svgfallback="1">改用 SVG 重绘</button></p>`;
+    return "";
+  } finally {
+    container.classList.remove("streaming");
+    if (state.streams.get(container) === controller) state.streams.delete(container);
+    toggleStopButtons();
+  }
+}
+
+function inpaintHtml(dataUrl) {
+  return `<img class="recreate-img" src="${dataUrl}" alt="复原中文图"><div class="img-tools"><a class="link-btn" href="${dataUrl}" download="figure-zh.png">下载图</a><button class="link-btn" data-svgfallback="1">改用 SVG 重绘</button></div>`;
 }
 
 /** 只取 SVG（围栏或裸），丢弃任何散文。 */
@@ -1555,6 +1608,7 @@ async function askVision(action, force = false) {
   ctx.action = action;
   document.querySelectorAll("#ctxActions .chip").forEach((chip) => chip.classList.toggle("active", chip.dataset.action === action));
   const key = visionCacheKey(ctx, action);
+  if (action === "inpaint") return runInpaint(ctx, key, force);
   if (!force) {
     const cached = await getTranslation(key).catch(() => "");
     if (cached) {

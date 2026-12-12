@@ -83,3 +83,16 @@ test("findBySource 多级匹配：source / arXiv ID / 文件名（老缓存无 s
   assert.equal(await store.findBySource("https://arxiv.org/abs/9999.99999"), null);
   store.setMode("idb");
 });
+
+test("parseRegions 容忍围栏/散文/坏 JSON", async () => {
+  const { parseRegions, toPixelBox } = await import("../src/core/figure-inpaint.js");
+  const regions = parseRegions('前言\n```json\n[{"box":[10,20,30,40],"en":"Task","zh":"任务"}]\n```\n后记');
+  assert.equal(regions.length, 1);
+  assert.equal(regions[0].zh, "任务");
+  assert.deepEqual(parseRegions("not json"), []);
+  assert.deepEqual(parseRegions('[{"box":[1,2],"zh":"x"}]'), []);
+  const px = toPixelBox([0, 0, 500, 1000], 800, 600);
+  assert.deepEqual(px, { x: 0, y: 0, w: 400, h: 600 });
+  const px2 = toPixelBox([1000, 2000, 3000, 4000], 800, 600);
+  assert.deepEqual(px2, { x: 1000, y: 2000, w: 2000, h: 2000 });
+});

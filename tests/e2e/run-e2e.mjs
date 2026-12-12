@@ -709,7 +709,9 @@ async function main() {
   await rcPage.mouse.up();
   await rcPage.waitForFunction(() => document.querySelector("#understandAnswer").textContent.length > 20, { timeout: 30000 });
   await rcPage.evaluate(() => { [...document.querySelectorAll("#ctxActions .chip")].find((c) => c.textContent === "复原中文图")?.click(); });
-  await rcPage.waitForFunction(() => document.querySelector("#understandAnswer svg.apr-svg"), { timeout: 30000 });
+  await rcPage.waitForFunction(() => document.querySelector("#understandAnswer img.recreate-img"), { timeout: 30000 });
+  const imgOk = await rcPage.$eval("#understandAnswer img.recreate-img", (n) => n.src.startsWith("data:image/png") && n.naturalWidth > 0);
+  if (!imgOk) throw new Error("抹字回填结果图无效");
   const recreateText = await rcPage.$eval("#understandAnswer", (n) => n.textContent);
   if (/图在证明什么|逐块|支撑论文/.test(recreateText)) throw new Error("复原模式混入讲解");
   const regenVisible = await rcPage.$eval("#regenVision", (n) => !n.hidden);
@@ -735,7 +737,7 @@ async function main() {
   await rc2.mouse.up();
   await rc2.waitForFunction(() => document.querySelector("#understandAnswer").textContent.length > 20, { timeout: 30000 });
   mock.setTruncateOnce(true);
-  await rc2.evaluate(() => { [...document.querySelectorAll("#ctxActions .chip")].find((c) => c.textContent === "复原中文图")?.click(); });
+  await rc2.evaluate(() => { [...document.querySelectorAll("#ctxActions .chip")].find((c) => c.textContent === "SVG重绘")?.click(); });
   await rc2.waitForFunction(() => document.querySelector("#understandAnswer svg.apr-svg"), { timeout: 30000 });
   await new Promise((r) => setTimeout(r, 800));
   const txt22 = await rc2.$eval("#understandAnswer", (n) => n.textContent.replace(/\s+/g, ""));

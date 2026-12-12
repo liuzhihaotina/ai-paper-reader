@@ -204,3 +204,20 @@ export function ocrTextToParagraphs(text) {
     .map((part) => part.replace(/\s+/g, " ").trim())
     .filter((part) => part.length > 1);
 }
+
+/** 抹字回填：只返回文字框+译文 JSON，供 canvas 在原图像素上抹除+回填。 */
+export function inpaintMessages({ image }) {
+  return [
+    {
+      role: "system",
+      content: "你是论文图片文字定位与翻译器。只输出一个 JSON 数组（可用 ```json 围栏），每项 {\"box\":[x1,y1,x2,y2],\"en\":\"原文\",\"zh\":\"中文译文\"}。box 用 0-1000 归一化坐标（相对整张图）。仅列出需要翻译的英文文本（标题/子图标签/坐标轴/图例/注释/按钮文字）；数字/单位/公式/模型缩写保留原样不列。译文准确简洁、符合学术术语。不要输出任何其它文字。"
+    },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "定位并翻译这张图中的英文文字：" },
+        { type: "image", mime: image.mime || "image/png", base64: image.base64 }
+      ]
+    }
+  ];
+}

@@ -540,6 +540,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .cache-note { color: var(--muted); font-size: 12px; margin-top: 8px; }
 .cache-note .link-btn { color: var(--accent-ink); font-weight: 600; }
 .regen-btn { margin-left: auto; color: var(--accent-ink); font-weight: 600; }
+.recreate-img { display: block; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.img-tools { display: flex; gap: 12px; margin-top: 6px; }
+.img-tools .link-btn { color: var(--accent-ink); font-size: 12px; }
 .answer pre.ascii-art {
   overflow-x: hidden; overflow-y: auto;
   line-height: 1.25; letter-spacing: 0;

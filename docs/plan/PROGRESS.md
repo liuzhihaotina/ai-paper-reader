@@ -36,6 +36,7 @@
 | 截断自动续写+合并重渲染 | ✅ | E2E+真机 | 默认自动续写≤3轮；续写用原始文本合并整体重渲染(跨表格截断不坏)；真机 1024 上限强制截断→自动续出 51 KaTeX 完整答案 |
 | 上限放开自动探顶 | ✅ | E2E+真机 | maxTokens=0 从 32000 折半探模型上限并记住(modelCaps)；真机 DeepSeek 探到 8192 完整输出 |
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
+| 复原中文图=像素抹字回填(路线A) | ✅ | E2E+真机 | 视觉模型返回 box+zh JSON→canvas 采样背景抹字+原位回填中文, 原图像素全保留; SVG重绘降为备选chip; 真机 Figure 1 标签原位替换 |
 | 复原中文图只图无文+截断重画 | ✅ | E2E+真机 | recreate 只输出闭合 SVG(≤200元素含全部子图/数据系列); 截断不续写改整体重画≤2次; 未闭合围栏自动闭合渲染; 真机仅图标签105字符无散文 |
 | 复原中文图 + 独立重新解读按钮 | ✅ | E2E | 翻译图中文字改为 recreate: SVG 重绘原图仅英译中不讲解; 重新解读独立按钮(ctx 头部)语义明确 |
 | 解读缓存(同框选不重生成) | ✅ | E2E | 键=docId+图哈希+action+model; 命中显示缓存提示; 「重新生成」chip/按钮显式刷新; 去掉解释chip与结合图发问chip(留输入框) |
@@ -66,6 +67,7 @@
 - 2026-12-11 浮条加 ✕；点空白改 pointerdown（b2d0671）；修复 [hidden] 被 display:flex 覆盖导致浮条关不掉（9597584）。
 - 2026-12-11 页码改输入框回车跳转，越界夹取（15a8674）。
 - 2026-12-11 目录抽屉 + PDF 链接注解层（内部跳页/外部新标签）；Kairos3.2 真机验证（18a2c83）。
+- 2026-12-12 路线A抹字回填（用户"按A实现"；联网调研 manga-image-translator/BallonsTranslator/ai-pdf-translator 的 Google-Lens 式抹字回填保真最高，ChartMimic/Plot2Code 基准证实 SVG 重绘保真受模型上限）：core/figure-inpaint.js parseRegions(容忍围栏/散文/坏JSON)+toPixelBox(0-1/0-1000/像素自适应)+renderInpaint(框外一圈中位色抹字+框内最暗色作字色+字号自适应回填)；inpaintMessages 只返回 box/en/zh JSON；复原中文图默认 inpaint，SVG重绘降备选 chip+失败兜底按钮；结果只展示图+下载/改SVG；缓存存 dataURL。真机 qwen3-vl-plus Figure 1 原位替换中文标签、原图像素保留。67 单测+E2E 双模式全过。
 - 2026-12-12 复原只图无文+截断重画（用户截图"继续生成效果不佳/只要图不要文本"）：recreate prompt 只许一个闭合 ```svg、块外零文字、≤200 元素含全部子图/数据系列；recreate 走非流式大上限(≥16000)、svgOnly 渲染丢弃散文；截断时不续写半张图而整体重画精简版≤2 次；extractSvgOnly 只认闭合(未闭合=不完整触发重画)，renderRich 对未闭合围栏自动闭合防显示源码。E2E 4.22 断言只图无文+无截断提示+16000 上限请求；真机 qwen3-vl-plus 复原仅图标签 105 字符、无散文无截断。64 单测+双模式全过。
 - 2026-12-12 复原中文图+重新解读按钮+推送（用户）：翻译图中文字改 recreate（SVG 重绘原图布局/轴/图例/数值, 仅英译中, 不讲解, 不清处标「原图不清」）；「重新生成」chip 改独立「重新解读」按钮置于上下文卡头部, 语义明确管当前框选；推送 git@github.com:liuzhihaotina/ai-paper-reader.git (master)。E2E 4.21 独立标签断言只 SVG 无讲解+按钮可见。63 单测双模式全过。
 - 2026-12-12 解读缓存+chip 精简（用户"已解读过再点不重生成/去掉解释/去掉结合图发问按钮"）：visionCacheKey=docId+hash(图base64)+action+model，存 translations store；命中直接渲染+缓存提示，「重新生成」才调模型；移除解释 chip 与结合图发问 chip（追问输入框保留）。顺带修：maxTokens=0 被 ||8192 吞→改 ??+显式 0 判定；rememberCap 改 await；E2E 4.8/4.9 改独立标签隔离存储竞态、4.18 轮询带图 4096 防翻译请求误判。63 单测+双模式全过。

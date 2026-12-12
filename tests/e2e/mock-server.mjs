@@ -154,6 +154,12 @@ function answerFor(body, { refuseVision = false } = {}) {
   if (system.includes("OCR 转写器")) {
     return "We propose the Transformer based solely on attention mechanisms.\n\nScaled dot-product attention computes weights over values.";
   }
+  if (system.includes("文字定位与翻译器")) {
+    return JSON.stringify([
+      { box: [30, 60, 200, 110], en: "Instruction tree", zh: "指令树" },
+      { box: [420, 60, 640, 110], en: "Agent framework", zh: "智能体框架" }
+    ]);
+  }
   if (system.includes("复原为中文版")) {
     return "```svg\n<svg viewBox=\"0 0 240 120\"><rect x=\"10\" y=\"10\" width=\"100\" height=\"40\" fill=\"#eaf2fb\" stroke=\"#1f4c74\"/><text x=\"20\" y=\"35\">指令树</text><rect x=\"130\" y=\"10\" width=\"100\" height=\"40\" fill=\"#eaf2fb\" stroke=\"#1f4c74\"/><text x=\"140\" y=\"35\">智能体框架</text></svg>\n```";
   }

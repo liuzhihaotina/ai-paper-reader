@@ -96,3 +96,15 @@ test("parseRegions 容忍围栏/散文/坏 JSON", async () => {
   const px2 = toPixelBox([1000, 2000, 3000, 4000], 800, 600);
   assert.deepEqual(px2, { x: 1000, y: 2000, w: 2000, h: 2000 });
 });
+
+test("mergeRegions 同行相邻框合并", async () => {
+  const { mergeRegions } = await import("../src/core/figure-inpaint.js");
+  const merged = mergeRegions([
+    { px: { x: 10, y: 10, w: 50, h: 10 }, zh: "指令" },
+    { px: { x: 62, y: 10, w: 28, h: 10 }, zh: "树" },
+    { px: { x: 10, y: 100, w: 50, h: 10 }, zh: "其它" }
+  ], 1000, 1000);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].zh, "指令 树");
+  assert.deepEqual(merged[0].px, { x: 10, y: 10, w: 80, h: 10 });
+});

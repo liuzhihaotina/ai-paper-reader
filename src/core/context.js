@@ -221,3 +221,11 @@ export function inpaintMessages({ image }) {
     }
   ];
 }
+
+/** 批量翻译 OCR 文本行：按序返回 zh JSON 数组。 */
+export function batchTranslateMessages(lines) {
+  return [
+    { role: "system", content: "你是学术论文图注翻译器。输入为 JSON 数组 [{\"i\":序号,\"en\":原文}]。只输出 JSON 数组 [{\"i\":序号,\"zh\":译文}]，逐条译为准确简洁的中文学术术语（含引号内指令句）；纯数字/单位/模型缩写原样保留。序号必须与输入一一对应。不要输出其它文字。" },
+    { role: "user", content: JSON.stringify(lines.map((en, i) => ({ i, en }))) }
+  ];
+}

@@ -701,7 +701,7 @@ async function main() {
   await rcPage.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
   await rcPage.evaluate(async (baseUrl) => {
     await chrome.storage.local.clear();
-    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, chatVisionFailed: false, visionModel: "", embedEnabled: false } });
+    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, chatVisionFailed: false, visionModel: "", embedEnabled: false, figureOcrUrl: baseUrl } });
   }, mock.baseUrl);
   await rcPage.reload({ waitUntil: "domcontentloaded" });
   await (await rcPage.$("#fileInput")).uploadFile(pdfPath);

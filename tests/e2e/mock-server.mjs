@@ -28,6 +28,14 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
       let body = {};
       try { body = JSON.parse(raw || "{}"); } catch { /* ignore */ }
       requests.push({ url: req.url, body });
+      if (req.url === "/ocr") {
+        res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ regions: [
+          { box: [10, 10, 150, 30], text: "Instruction tree" },
+          { box: [10, 40, 150, 60], text: "Agent framework" }
+        ] }));
+        return;
+      }
       if (req.url === "/info") {
         res.writeHead(200, { ...cors(), "Content-Type": "text/plain" });
         res.end("RELATED-INFO-XYZ: the project page says batch size 64.");
@@ -154,6 +162,12 @@ function answerFor(body, { refuseVision = false } = {}) {
   if (system.includes("OCR 转写器")) {
     return "We propose the Transformer based solely on attention mechanisms.\n\nScaled dot-product attention computes weights over values.";
   }
+  const lastUserMsg = [...(body.messages || [])].reverse().find((m) => m.role === "user");
+  const lastUserText = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : (Array.isArray(lastUserMsg?.content) ? lastUserMsg.content.map((p) => p.text || "").join("") : "");
+  if (system.includes("图注翻译器")) {
+    return JSON.stringify([{ i: 0, zh: "指令树" }, { i: 1, zh: "智能体框架" }]);
+  }
+  if (system.includes("文字定位与翻译器") && /仍为英文/.test(lastUserText)) return "[]";
   if (system.includes("文字定位与翻译器")) {
     return JSON.stringify([
       { box: [30, 60, 200, 110], en: "Instruction tree", zh: "指令树" },

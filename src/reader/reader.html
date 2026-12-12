@@ -249,6 +249,7 @@
                 <button class="btn" type="button" id="fsForget" hidden>取消目录</button>
               </div>
               <label class="field inline"><input type="checkbox" id="autoContinue" checked><span>输出截断时自动续写（最多 3 轮）</span></label>
+              <label class="field"><span>本地图文字 OCR 服务（可选，精确框；留空回退视觉模型框）</span><input id="figureOcrUrl" placeholder="http://127.0.0.1:8766"></label>
               <label class="field inline"><input type="checkbox" id="fsAuto" checked><span>自动同步当前论文</span></label>
               <label class="field inline"><input type="checkbox" id="fsIncludePdf"><span>镜像时复制原文 PDF（占空间）</span></label>
               <label class="field inline"><input type="checkbox" id="fsPrimary"><span>以磁盘为主存储（PDF/译文/问答都存 D 盘，IndexedDB 只留句柄）</span></label>

@@ -8,19 +8,23 @@ export function parseRegions(text) {
   const start = candidate.indexOf("[");
   const end = candidate.lastIndexOf("]");
   if (start < 0 || end <= start) return [];
+  const normalize = (list) => (Array.isArray(list) ? list : [])
+    .filter((item) => item && Array.isArray(item.box) && item.box.length === 4 && item.box.every((n) => Number.isFinite(Number(n))))
+    .map((item) => ({
+      box: item.box.map(Number),
+      zh: String(item.zh || item.text || "").trim(),
+      en: String(item.en || "").trim()
+    }))
+    .filter((item) => item.zh);
   try {
-    const list = JSON.parse(candidate.slice(start, end + 1));
-    if (!Array.isArray(list)) return [];
-    return list
-      .filter((item) => item && Array.isArray(item.box) && item.box.length === 4 && item.box.every((n) => Number.isFinite(Number(n))))
-      .map((item) => ({
-        box: item.box.map(Number),
-        zh: String(item.zh || item.text || "").trim(),
-        en: String(item.en || "").trim()
-      }))
-      .filter((item) => item.zh);
+    return normalize(JSON.parse(candidate.slice(start, end + 1)));
   } catch {
-    return [];
+    // 截断的 JSON 数组：逐条提取完整对象，能救多少救多少
+    const items = [];
+    for (const match of candidate.matchAll(/\{[^{}]*\}/g)) {
+      try { items.push(JSON.parse(match[0])); } catch { /* 跳过残条 */ }
+    }
+    return normalize(items);
   }
 }
 

@@ -296,11 +296,6 @@ function bindRegen() {
 
 function bindContinue() {
   document.addEventListener("click", (event) => {
-    const svgfb = event.target.closest("[data-svgfallback]");
-    if (svgfb) {
-      askVision("recreate", true);
-      return;
-    }
     const regen = event.target.closest("[data-regen]");
     if (regen) {
       askVision(state.ctx?.action || "interpret", true);
@@ -1531,7 +1526,6 @@ function runVision({ page, image, dataUrl }) {
   setChips([
     { label: "解读", action: "interpret", title: "结构化全面解读：判类型→逐块讲→支撑论点/局限", onClick: () => askVision("interpret") },
     { label: "复原中文图", action: "inpaint", title: "原图像素抹字+原位回填中文, 保真最高", onClick: () => askVision("inpaint") },
-    { label: "SVG重绘", action: "recreate", title: "矢量重绘原图(备选), 仅英译中", onClick: () => askVision("recreate") },
     { label: "审稿视角", action: "critique", onClick: () => askVision("critique") }
   ]);
   $("regenVision").hidden = false;
@@ -1559,10 +1553,19 @@ async function runInpaint(ctx, key, force) {
   container.innerHTML = `<p class="muted">AI 定位图中文字…</p>`;
   toggleStopButtons();
   try {
-    const raw = await state.client.ask(inpaintMessages({ image: ctx.image }), { target: "vision", signal: controller.signal, maxTokens: Math.max(state.settings.maxTokens || 8192, 4096) });
-    const regions = parseRegions(raw);
+    const askOnce = (extra) => state.client.ask(inpaintMessages({ image: ctx.image }), { target: "vision", signal: controller.signal, maxTokens: Math.max(state.settings.maxTokens || 8192, 16000) });
+    let raw = await askOnce();
+    let regions = parseRegions(raw);
     if (!regions.length) {
-      container.innerHTML = `<img class="recreate-img" src="${ctx.dataUrl}" alt="原图"><p class="muted">未检测到需翻译的英文文字，展示原图。<button class="link-btn" data-svgfallback="1">改用 SVG 重绘</button></p>`;
+      // 零结果：可能是 JSON 截断/漏检，换更强制的措辞重试一次
+      raw = await state.client.ask([
+        ...inpaintMessages({ image: ctx.image }),
+        { role: "user", content: "上次没有返回任何文字框。请逐块扫描整张图（含小字/刻度/图例），务必返回非空 JSON 数组；若确实无英文才返回 []。" }
+      ], { target: "vision", signal: controller.signal, maxTokens: Math.max(state.settings.maxTokens || 8192, 16000) });
+      regions = parseRegions(raw);
+    }
+    if (!regions.length) {
+      container.innerHTML = `<img class="recreate-img" src="${ctx.dataUrl}" alt="原图"><p class="muted">未检测到需翻译的英文文字，展示原图。</p>`;
       return "";
     }
     container.innerHTML = `<p class="muted">抹字回填中（${regions.length} 处）…</p>`;
@@ -1573,7 +1576,7 @@ async function runInpaint(ctx, key, force) {
     return out;
   } catch (error) {
     if (error?.name === "AbortError") return "";
-    container.innerHTML = `<p class="answer-error">${escapeHtml(error.message)}</p><p class="muted"><button class="link-btn" data-svgfallback="1">改用 SVG 重绘</button></p>`;
+    container.innerHTML = `<p class="answer-error">${escapeHtml(error.message)}</p><p class="muted"></p>`;
     return "";
   } finally {
     container.classList.remove("streaming");
@@ -1583,7 +1586,7 @@ async function runInpaint(ctx, key, force) {
 }
 
 function inpaintHtml(dataUrl) {
-  return `<img class="recreate-img" src="${dataUrl}" alt="复原中文图"><div class="img-tools"><a class="link-btn" href="${dataUrl}" download="figure-zh.png">下载图</a><button class="link-btn" data-svgfallback="1">改用 SVG 重绘</button></div>`;
+  return `<img class="recreate-img" src="${dataUrl}" alt="复原中文图"><div class="img-tools"><a class="link-btn" href="${dataUrl}" download="figure-zh.png">下载图</a></div>`;
 }
 
 /** 只取 SVG（围栏或裸），丢弃任何散文。 */
@@ -1639,20 +1642,6 @@ async function askVision(action, force = false) {
     onFinish: (text) => {
       state.lastUnderstand = text;
       if (text) putTranslation(key, text).catch(() => {});
-    }
-  }).then(async (text) => {
-    // 复原图被截断：不续写半张图，整体重画更精简版（最多 2 次）
-    if (!recreate) return;
-    const rounds = state.recreateRetries.get($("understandAnswer")) || 0;
-    const incomplete = !extractSvgOnly(text || "");
-    if (incomplete && rounds < 2) {
-      state.recreateRetries.set($("understandAnswer"), rounds + 1);
-      const compact = [...messages, { role: "user", content: "上次输出被长度上限截断。请重画：元素更少（≤60）、更简洁但信息完整的单个闭合 ```svg 代码块，代码块外无任何文字。" }];
-      await runRich($("understandAnswer"), compact, {
-        target: "vision", tools: null, svgOnly: true,
-        maxTokens: Math.max(state.settings.maxTokens || 8192, 16000),
-        onFinish: (t) => { state.lastUnderstand = t; if (t) putTranslation(key, t).catch(() => {}); }
-      });
     }
   });
 }

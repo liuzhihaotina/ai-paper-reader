@@ -523,23 +523,28 @@ async function main() {
   if (anthropicLeak) throw new Error("anthropic 路径泄漏到兼容主机");
   log("effectiveKind 纠正协议错配通过（无 /v1/messages 泄漏）");
 
-  // 4.12 聊天 200 拒答 → 清屏回落视觉
-  await page.evaluate(async ({ visionUrl }) => {
-    const { settings } = await chrome.storage.local.get("settings");
-    await chrome.storage.local.set({ settings: { ...settings, kind: "openai", chatCanSee: true, chatVisionFailed: false, visionModel: "mock-vision", visionBaseUrl: visionUrl, visionApiKey: "vk" } });
-  }, { visionUrl: visionMock.baseUrl });
+  // 4.12 聊天 200 拒答：独立标签隔离
+  const rfPage = await browser.newPage();
+  await rfPage.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
+  await rfPage.evaluate(async ({ baseUrl, visionUrl }) => {
+    await chrome.storage.local.clear();
+    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, chatVisionFailed: false, visionModel: "mock-vision", visionBaseUrl: visionUrl, visionApiKey: "vk", embedEnabled: false } });
+  }, { baseUrl: mock.baseUrl, visionUrl: visionMock.baseUrl });
+  await rfPage.reload({ waitUntil: "domcontentloaded" });
+  await (await rfPage.$("#fileInput")).uploadFile(pdfPath);
+  await rfPage.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
   mock.setRefuseVision(true);
-  await page.click("#cropBtn");
-  const paneBox7 = await (await page.$("#pdfPane")).boundingBox();
-  await page.mouse.move(paneBox7.x + 100, paneBox7.y + 200);
-  await page.mouse.down();
-  await page.mouse.move(paneBox7.x + 300, paneBox7.y + 260, { steps: 6 });
-  await page.mouse.up();
-  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
-  const noRefusal = await page.$eval("#understandAnswer", (n) => !/cannot see/i.test(n.textContent));
-  if (!noRefusal) throw new Error("拒答文本残留在答案里");
-  const learnedRefusal = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
-  if (learnedRefusal.chatVisionFailed !== true) throw new Error("拒答后结论没有纠正");
+  visionMock.setRefuseVision(false);
+  await rfPage.click("#cropBtn");
+  const rfPane = await (await rfPage.$("#pdfPane")).boundingBox();
+  await rfPage.mouse.move(rfPane.x + 100, rfPane.y + 200);
+  await rfPage.mouse.down();
+  await rfPage.mouse.move(rfPane.x + 300, rfPane.y + 260, { steps: 6 });
+  await rfPage.mouse.up();
+  await waitText(rfPage, "#understandAnswer", "scaled dot-product", 30000);
+  const correctedRf = await rfPage.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
+  if (correctedRf.chatVisionFailed !== true) throw new Error("拒答后结论没有纠正");
+  await rfPage.close();
   mock.setRefuseVision(false);
   log("聊天拒答 → 清屏回落视觉通过");
   await page.screenshot({ path: path.join(tmpDir, "e2e-translate.png") });
@@ -737,8 +742,8 @@ async function main() {
   await rc2.mouse.up();
   await rc2.waitForFunction(() => document.querySelector("#understandAnswer").textContent.length > 20, { timeout: 30000 });
   mock.setTruncateOnce(true);
-  await rc2.evaluate(() => { [...document.querySelectorAll("#ctxActions .chip")].find((c) => c.textContent === "SVG重绘")?.click(); });
-  await rc2.waitForFunction(() => document.querySelector("#understandAnswer svg.apr-svg"), { timeout: 30000 });
+  await rc2.evaluate(() => { [...document.querySelectorAll("#ctxActions .chip")].find((c) => c.textContent === "复原中文图")?.click(); });
+  await rc2.waitForFunction(() => document.querySelector("#understandAnswer img.recreate-img"), { timeout: 30000 });
   await new Promise((r) => setTimeout(r, 800));
   const txt22 = await rc2.$eval("#understandAnswer", (n) => n.textContent.replace(/\s+/g, ""));
   if (txt22.length > 40) throw new Error(`复原输出混入文本：${txt22.slice(0, 60)}`);

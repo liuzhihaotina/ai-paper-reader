@@ -14,6 +14,8 @@ import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
 import { createRichRenderer } from "../core/math.js";
 import { sanitizeSvg, htmlSandboxDoc } from "../core/sanitize.js";
+import { PAPER_TOOLS, toolLoop } from "../core/tools.js";
+import { effectiveKind } from "../core/provider.js";
 import { contentId } from "../core/hash.js";
 import { FsSync, indexEntry } from "./fs-sync.js";
 import { cacheKey } from "./translate.js";
@@ -142,6 +144,42 @@ async function streamInto(container, messages, { onFinish, model, target } = {})
     if (state.streams.get(container) === controller) state.streams.delete(container);
     toggleStopButtons();
   }
+}
+
+/** 带工具循环的富回答：模型可 read_paper / fetch_url；无工具时退回流式。 */
+async function runRich(container, messages, { target, tools, onFinish } = {}) {
+  if (!tools) return streamInto(container, messages, { target, onFinish });
+  state.streams.get(container)?.abort();
+  const controller = new AbortController();
+  state.streams.set(container, controller);
+  container.classList.add("streaming");
+  toggleStopButtons();
+  try {
+    const { text } = await toolLoop({
+      client: state.client, messages, tools,
+      model: state.model, retriever: state.retriever, target,
+      signal: controller.signal,
+      onStatus: (status) => { container.innerHTML = status ? `<p class="muted">${escapeHtml(status)}</p>` : ""; }
+    });
+    container.innerHTML = text ? renderRich(text) : `<p class="muted">模型没有返回内容。</p>`;
+    onFinish?.(text);
+    return text;
+  } catch (error) {
+    if (error?.name === "AbortError") return "";
+    container.innerHTML = `<p class="answer-error">${escapeHtml(error.message)}</p>`;
+    return "";
+  } finally {
+    container.classList.remove("streaming");
+    if (state.streams.get(container) === controller) state.streams.delete(container);
+    toggleStopButtons();
+  }
+}
+
+function toolsFor(target) {
+  const kind = target === "vision"
+    ? (visionTarget(state.settings)?.kind || "openai")
+    : effectiveKind(state.settings.kind, state.settings.baseUrl);
+  return kind === "openai" ? PAPER_TOOLS : null;
 }
 
 /** 哪个容器正在流式生成，就亮哪个「停止」。 */
@@ -682,12 +720,12 @@ async function askQuestion(question, modelQuestion = question) {
       });
       renderCitations(chunks);
     }
-    const answer = await streamInto(answerEl, qaMessages({
+    const answer = await runRich(answerEl, qaMessages({
       question: modelQuestion,
       paper: paperMeta(),
       chunks,
       history: state.qaHistory
-    }));
+    }), { tools: toolsFor() });
     if (answer) {
       state.qaHistory.push({ question, answer, chunks });
       persistChat();
@@ -1338,11 +1376,16 @@ function askVision(action) {
   if (!isVisionReady(state.settings)) return showModelHint($("understandAnswer"));
   ctx.action = action;
   document.querySelectorAll("#ctxActions .chip").forEach((chip) => chip.classList.toggle("active", chip.dataset.action === action));
+  const nearby = (state.model?.paragraphs || [])
+    .filter((p) => !p.heading && p.page >= ctx.page && p.page <= ctx.page + 1)
+    .slice(0, 6)
+    .map((p) => ({ page: p.page, pageEnd: p.page, section: p.section || "", text: p.text }));
   const messages = visionMessages({
-    action, image: ctx.image, paper: paperMeta(), page: ctx.page, section: ctx.section
+    action, image: ctx.image, paper: paperMeta(), page: ctx.page, section: ctx.section, chunks: nearby
   });
-  streamInto($("understandAnswer"), messages, {
+  runRich($("understandAnswer"), messages, {
     target: "vision",
+    tools: toolsFor("vision"),
     onFinish: (text) => { state.lastUnderstand = text; }
   });
 }

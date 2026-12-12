@@ -357,7 +357,9 @@ async function main() {
   if (sandbox !== "") throw new Error(`iframe sandbox 应为空串：${sandbox}`);
   const tableCells = await page.$$eval("#understandAnswer table td", (n) => n.length);
   if (tableCells < 2) throw new Error("markdown 表格没渲染");
-  log("框选公式 → 自动探测失败回落视觉接口通过 + KaTeX 渲染");
+  const toolRound = mock.requests.find((r) => (r.body.messages || []).some((m) => m.role === "tool" && /\[p\.1/.test(String(m.content))));
+  if (!toolRound) throw new Error("模型没有走 read_paper 工具循环");
+  log("框选公式 → 自动探测失败回落视觉接口通过 + KaTeX 渲染 + read_paper 工具循环");
 
   // 4.6 扫描版 OCR：把第 1 页canvas转成纯图片 PDF，走 OCR 流程
   const pageImage = await page.evaluate(() => document.querySelector('.page[data-page="1"] canvas').toDataURL("image/png"));
@@ -558,6 +560,19 @@ async function main() {
   await page.evaluate(() => { const input = document.querySelector("#modelInput"); input.value = "mock-model"; input.dispatchEvent(new Event("input", { bubbles: true })); });
   await new Promise((r) => setTimeout(r, 900));
   log("配置自动保存 + 新标签继承通过");
+
+  // 4.15 fetch_url 工具：模型抓链接并回喂
+  await page.click('.tab[data-tab="qa"]');
+  await page.type("#qaInput", "FETCH related info please");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => {
+    const nodes = [...document.querySelectorAll(".qa-a .answer")];
+    const text = nodes.length ? nodes[nodes.length - 1].textContent.trim() : "";
+    return text.length > 10 && !/AI 正在|AI 调用|继续推理/.test(text);
+  }, { timeout: 60000 });
+  const fetchRound = mock.requests.find((r) => (r.body.messages || []).some((m) => m.role === "tool" && /RELATED-INFO-XYZ/.test(String(m.content))));
+  if (!fetchRound) throw new Error("fetch_url 工具没有执行/回喂");
+  log("fetch_url 工具循环通过");
 
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();

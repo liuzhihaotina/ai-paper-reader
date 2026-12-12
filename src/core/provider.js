@@ -140,7 +140,7 @@ function textOf(content) {
   return "";
 }
 
-export function buildChatBody({ kind, model, messages, stream = false, temperature = 0.2, maxTokens }) {
+export function buildChatBody({ kind, model, messages, stream = false, temperature = 0.2, maxTokens, tools }) {
   const list = Array.isArray(messages) ? messages : [];
   if (kind === "anthropic") {
     const system = list.filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n\n");
@@ -155,6 +155,10 @@ export function buildChatBody({ kind, model, messages, stream = false, temperatu
     };
     if (system) body.system = system;
     if (stream) body.stream = true;
+    if (tools?.length) {
+      body.tools = tools.map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters }));
+      body.messages = anthropicToolMessages(list);
+    }
     return body;
   }
   if (kind === "gemini") {
@@ -168,6 +172,10 @@ export function buildChatBody({ kind, model, messages, stream = false, temperatu
     };
     if (maxTokens) body.generationConfig.maxOutputTokens = maxTokens;
     if (system) body.systemInstruction = { parts: [{ text: system }] };
+    if (tools?.length) {
+      body.tools = [{ functionDeclarations: tools.map((t) => ({ name: t.function.name, description: t.function.description, parameters: t.function.parameters })) }];
+      body.contents = geminiToolContents(list);
+    }
     return body;
   }
   const body = {
@@ -177,7 +185,68 @@ export function buildChatBody({ kind, model, messages, stream = false, temperatu
     stream
   };
   if (maxTokens) body.max_tokens = maxTokens;
+  if (tools?.length) {
+    body.tools = tools;
+    body.tool_choice = "auto";
+  }
   return body;
+}
+
+/** anthropic：tool_calls → tool_use 块；role:tool → user 的 tool_result 块。 */
+function anthropicToolMessages(list) {
+  const out = [];
+  for (const m of list.filter((x) => x.role !== "system")) {
+    if (m.role === "tool") {
+      out.push({ role: "user", content: [{ type: "tool_result", tool_use_id: m.tool_call_id, content: String(m.content || "") }] });
+    } else if (m.role === "assistant" && m.tool_calls?.length) {
+      const blocks = [];
+      if (m.content) blocks.push({ type: "text", text: String(m.content) });
+      for (const call of m.tool_calls) {
+        blocks.push({ type: "tool_use", id: call.id, name: call.function.name, input: safeArgs(call.function.arguments) });
+      }
+      out.push({ role: "assistant", content: blocks });
+    } else {
+      out.push({ role: m.role === "assistant" ? "assistant" : "user", content: normalizeContent("anthropic", m.content) });
+    }
+  }
+  return out;
+}
+
+/** gemini：tool_calls → functionCall parts；role:tool → functionResponse parts。 */
+function geminiToolContents(list) {
+  const out = [];
+  for (const m of list.filter((x) => x.role !== "system")) {
+    if (m.role === "tool") {
+      out.push({ role: "user", parts: [{ functionResponse: { name: m.name || "tool", response: { result: String(m.content || "") } } }] });
+    } else if (m.role === "assistant" && m.tool_calls?.length) {
+      const parts = [];
+      if (m.content) parts.push({ text: String(m.content) });
+      for (const call of m.tool_calls) parts.push({ functionCall: { name: call.function.name, args: safeArgs(call.function.arguments) } });
+      out.push({ role: "model", parts });
+    } else {
+      out.push({ role: m.role === "assistant" ? "model" : "user", parts: Array.isArray(m.content) ? normalizeContent("gemini", m.content) : [{ text: textOf(m.content) }] });
+    }
+  }
+  return out;
+}
+
+function safeArgs(raw) {
+  if (raw && typeof raw === "object") return raw;
+  try { return JSON.parse(raw || "{}"); } catch { return {}; }
+}
+
+/** 非流式响应里的工具调用，归一为 OpenAI 形状。 */
+export function extractToolCalls(kind, json) {
+  if (!json) return [];
+  if (kind === "anthropic") {
+    return (json.content || []).filter((b) => b.type === "tool_use")
+      .map((b) => ({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input || {}) } }));
+  }
+  if (kind === "gemini") {
+    return (json.candidates?.[0]?.content?.parts || []).filter((p) => p.functionCall)
+      .map((p, i) => ({ id: `call_${i}`, type: "function", function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args || {}) } }));
+  }
+  return json.choices?.[0]?.message?.tool_calls || [];
 }
 
 export function buildChatRequest(options) {

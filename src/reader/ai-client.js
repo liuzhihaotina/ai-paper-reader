@@ -9,8 +9,13 @@ export class AiClient {
   connect() {
     if (this.port) return this.port;
     this.port = chrome.runtime.connect({ name: "apr-ai" });
+    // MV3 SW 空闲 30s 会被杀：工具循环轮次间隙靠心跳保活
+    this.keepalive = setInterval(() => {
+      try { this.port?.postMessage({ type: "ping" }); } catch { /* 已断开 */ }
+    }, 20000);
     this.port.onMessage.addListener((message) => this.dispatch(message));
     this.port.onDisconnect.addListener(() => {
+      clearInterval(this.keepalive);
       this.port = null;
       for (const entry of this.pending.values()) {
         entry.reject(new Error("与后台的连接已断开，请刷新页面。"));
@@ -35,7 +40,9 @@ export class AiClient {
     }
     if (message.type === "done") {
       this.pending.delete(message.id);
-      entry.resolve(message.text ?? entry.text);
+      entry.resolve(entry.raw
+        ? { text: message.text ?? entry.text, toolCalls: message.toolCalls || [] }
+        : (message.text ?? entry.text));
       return;
     }
     if (message.type === "vectors") {
@@ -53,11 +60,11 @@ export class AiClient {
     }
   }
 
-  chat({ messages, stream = true, onDelta, onRestart, signal, temperature, maxTokens, model, target }) {
+  chat({ messages, stream = true, onDelta, onRestart, signal, temperature, maxTokens, model, target, tools, raw = false }) {
     const id = crypto.randomUUID();
     const port = this.connect();
     return new Promise((resolve, reject) => {
-      const entry = { text: "", onDelta, onRestart, resolve, reject };
+      const entry = { text: "", onDelta, onRestart, resolve, reject, raw };
       this.pending.set(id, entry);
       if (signal) {
         if (signal.aborted) {
@@ -71,12 +78,17 @@ export class AiClient {
           reject(abortError());
         }, { once: true });
       }
-      port.postMessage({ type: "chat", id, messages, stream, temperature, maxTokens, model, target });
+      port.postMessage({ type: "chat", id, messages, stream, temperature, maxTokens, model, target, tools });
     });
   }
 
   async ask(messages, { temperature, maxTokens, model, target } = {}) {
     return this.chat({ messages, stream: false, temperature, maxTokens, model, target });
+  }
+
+  /** 带工具循环用的原始返回：{text, toolCalls}。 */
+  async chatRaw(options) {
+    return this.chat({ ...options, stream: false, raw: true });
   }
 
   async embed(texts) {

@@ -1,6 +1,7 @@
 /** 所有 Prompt 集中在这里：三档理解（词 / 段 / 论文）各一套。 */
 
 import { chunksToContext } from "./chunker.js";
+import { TOOLS_HINT } from "./tools.js";
 import { truncate } from "./text.js";
 
 export const ANSWER_LANG = "中文";
@@ -79,7 +80,7 @@ export function qaMessages({ question, paper, chunks = [], history = [] }) {
 - 优先使用"检索到的原文片段"，必要时引用摘要和章节结构；
 - 每个关键结论后标注来源页码，格式如 [p.7]；
 - 如果片段不足以回答，直接说明缺什么证据，并指出应看哪一节；
-- 用中文回答，术语首次出现时保留英文。${RICH_HINT}`;
+- 用中文回答，术语首次出现时保留英文。${RICH_HINT}${TOOLS_HINT}`;
   const excerpts = chunks.length
     ? `检索到的原文片段：\n${chunksToContext(chunks)}`
     : "（本次没有检索到原文片段，只能依据摘要和章节结构回答，请明确说明这一点。）";
@@ -171,16 +172,19 @@ export function ocrMessages({ image }) {
 }
 
 /** 框选区域（公式/图表）→ 多模态解释。 */
-export function visionMessages({ action = "formula", image, paper, page, section }) {
+export function visionMessages({ action = "interpret", image, paper, page, section, chunks = [] }) {
   const task = SELECTION_TASKS[action] || SELECTION_TASKS.interpret;
   const system = `${READER_ROLE}
 用户从论文 PDF 里框选了一块区域（图、公式或排版复杂的段落），截图附在消息里。
 ${task}
 先说明你从图里看到了什么，再展开。看不清的部分明确说看不清，不要猜。${RICH_HINT}`;
-  const context = [paperHeader(paper), `位置：第 ${page || "?"} 页${section ? ` · ${section}` : ""}`]
-    .filter(Boolean).join("\n");
+  const context = [
+    paperHeader(paper),
+    `位置：第 ${page || "?"} 页${section ? ` · ${section}` : ""}`,
+    chunks.length ? `框选附近原文：\n${chunksToContext(chunks)}` : ""
+  ].filter(Boolean).join("\n\n");
   return [
-    { role: "system", content: system },
+    { role: "system", content: system + TOOLS_HINT },
     {
       role: "user",
       content: [

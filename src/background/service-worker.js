@@ -3,7 +3,7 @@
  * 页面通过长连接 port 发消息，SW 把 SSE 增量原样回传，便于侧栏流式渲染。
  */
 
-import { buildChatRequest, buildHeaders, consumeSse, effectiveKind, embeddingUrl, extractDelta, extractError, extractEmbedding, flipKind, looksLikeShapeError, modalEmbeddingUrl } from "../core/provider.js";
+import { buildChatRequest, buildHeaders, consumeSse, effectiveKind, embeddingUrl, extractDelta, extractError, extractEmbedding, extractToolCalls, flipKind, looksLikeShapeError, modalEmbeddingUrl } from "../core/provider.js";
 import { isPaperUrl } from "../core/url.js";
 import { DEFAULT_SETTINGS, normalizeSettings, visionCustom } from "../core/settings.js";
 import { looksLikeRefusal, looksLikeVisionError, probeMessages } from "../core/vision-probe.js";
@@ -37,6 +37,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
   port.onMessage.addListener((message) => {
     if (!message || typeof message !== "object") return;
+    if (message.type === "ping") return;
     if (message.type === "abort") {
       inflight.get(message.id)?.abort();
       inflight.delete(message.id);
@@ -111,6 +112,7 @@ async function runChat(message, controller, port) {
       apiKey: endpoint.apiKey,
       model: endpoint.model,
       messages: message.messages || [],
+      tools: message.tools || undefined,
       stream: message.stream !== false,
       temperature: message.temperature ?? settings.temperature,
       maxTokens: message.maxTokens || settings.maxTokens
@@ -149,7 +151,16 @@ async function runChat(message, controller, port) {
     if (!streaming) {
       const json = await response.json();
       const text = extractDelta(endpoint.kind, json);
-      post(port, { type: "done", id, text: text || "" });
+      const toolCalls = extractToolCalls(endpoint.kind, json);
+      // 非流式（工具循环）同样处理拒答回落
+      const backupNonStream = visionCustom(settings);
+      if (!toolCalls.length && message.target === "vision" && endpoint.source === "chat" &&
+          attempt < 2 && backupNonStream && looksLikeRefusal(text)) {
+        await learnVision(port, { chatCanSee: false, chatVisionFailed: true });
+        endpoint = backupNonStream;
+        continue;
+      }
+      post(port, { type: "done", id, text: text || "", toolCalls });
       return;
     }
 

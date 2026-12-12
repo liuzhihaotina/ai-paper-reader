@@ -23,6 +23,11 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
       let body = {};
       try { body = JSON.parse(raw || "{}"); } catch { /* ignore */ }
       requests.push({ url: req.url, body });
+      if (req.url === "/info") {
+        res.writeHead(200, { ...cors(), "Content-Type": "text/plain" });
+        res.end("RELATED-INFO-XYZ: the project page says batch size 64.");
+        return;
+      }
       if (req.url === "/paper.pdf") {
         res.writeHead(200, { ...cors(), "Content-Type": "application/pdf" });
         res.end(readFileSync(fixture));
@@ -48,9 +53,23 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
         res.end("not found");
         return;
       }
+      const hasToolResult = (body.messages || []).some((m) => m.role === "tool" ||
+        (Array.isArray(m.content) && m.content.some((p) => p.type === "tool_result" || p.functionResponse)));
+      if (body.tools?.length && !hasToolResult) {
+        res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
+        const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === "user");
+        const wantFetch = /FETCH/.test(typeof lastUser?.content === "string" ? lastUser.content : "");
+        const call = wantFetch
+          ? { id: "c1", type: "function", function: { name: "fetch_url", arguments: JSON.stringify({ url: "http://127.0.0.1:" + req.socket.localPort + "/info" }) } }
+          : { id: "c1", type: "function", function: { name: "read_paper", arguments: JSON.stringify({ pages: "1" }) } };
+        res.end(JSON.stringify(req.url.includes("/v1/messages")
+          ? { content: [{ type: "tool_use", id: "c1", name: call.function.name, input: JSON.parse(call.function.arguments) }] }
+          : { choices: [{ message: { role: "assistant", content: "", tool_calls: [call] } }] }));
+        return;
+      }
       const content = answerFor(body, { refuseVision });
       const isAnthropic = req.url.includes("/v1/messages");
-      if (body.stream === false) {
+      if (!body.stream) {
         res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
         res.end(JSON.stringify(isAnthropic
           ? { content: [{ type: "text", text: content }] }

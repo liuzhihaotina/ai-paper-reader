@@ -12,6 +12,7 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
   let acceptShape = shape;
   let refuseVision = false;
   let rejectTools = false;
+  let truncate = false;
   const server = http.createServer((req, res) => {
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors());
@@ -84,8 +85,8 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
       if (!body.stream) {
         res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
         res.end(JSON.stringify(isAnthropic
-          ? { content: [{ type: "text", text: content }] }
-          : { choices: [{ message: { role: "assistant", content } }] }));
+          ? { content: [{ type: "text", text: truncate ? content.slice(0, 40) : content }], stop_reason: truncate ? "max_tokens" : "end_turn" }
+          : { choices: [{ message: { role: "assistant", content: truncate ? content.slice(0, 40) : content }, finish_reason: truncate ? "length" : "stop" }] }));
         return;
       }
       res.writeHead(200, {
@@ -93,11 +94,13 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache"
       });
-      const pieces = content.match(/[\s\S]{1,12}/g) || [content];
+      let pieces = content.match(/[\s\S]{1,12}/g) || [content];
+      if (truncate) pieces = pieces.slice(0, 3);
       let i = 0;
       const timer = setInterval(() => {
         if (i >= pieces.length) {
           clearInterval(timer);
+          if (truncate) res.write(`data: ${JSON.stringify(isAnthropic ? { type: "message_delta", delta: { stop_reason: "max_tokens" } } : { choices: [{ delta: {}, finish_reason: "length" }] })}\n\n`);
           res.write("data: [DONE]\n\n");
           res.end();
           return;
@@ -121,6 +124,7 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
         setShape: (value) => { acceptShape = value; },
         setRefuseVision: (value) => { refuseVision = Boolean(value); },
         setRejectTools: (value) => { rejectTools = Boolean(value); },
+        setTruncate: (value) => { truncate = Boolean(value); },
         close: () => new Promise((done) => server.close(done))
       });
     });

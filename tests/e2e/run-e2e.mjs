@@ -593,6 +593,26 @@ async function main() {
   mock.setRejectTools(false);
   log("tools+图片 400 → 去 tools 降级重试通过");
 
+  // 4.17 截断检测 + 一键继续
+  await page.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, kind: "openai", chatCanSee: true, chatVisionFailed: false, visionModel: "" } });
+  });
+  mock.setTruncate(true);
+  await page.click("#cropBtn");
+  const paneBox9 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox9.x + 100, paneBox9.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(paneBox9.x + 300, paneBox9.y + 260, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForSelector("#understandAnswer .trunc-note [data-cont]", { timeout: 30000 });
+  mock.setTruncate(false);
+  await page.click("#understandAnswer .trunc-note [data-cont]");
+  await page.waitForFunction(() => document.querySelector("#understandAnswer svg.apr-svg"), { timeout: 30000 });
+  const noteGone = await page.$("#understandAnswer .trunc-note");
+  if (noteGone) throw new Error("继续后截断提示未移除");
+  log("截断检测 + 继续生成通过");
+
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();
   online.on("pageerror", (error) => pageErrors.push(`online: ${error.message}`));

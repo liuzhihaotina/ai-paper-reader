@@ -46,6 +46,9 @@ const state = {
   qaAnswerEl: null,
   fs: null,
   fsTimer: null,
+  lastMsgs: new WeakMap(),
+  lastOpts: new WeakMap(),
+  lastText: new WeakMap(),
   scannedPages: [],
   ocrBusy: false,
   ocrCancel: false,
@@ -94,6 +97,9 @@ function paperMeta() {
 /* ---------------- 流式渲染 ---------------- */
 
 async function streamInto(container, messages, { onFinish, model, target } = {}) {
+  state.lastMsgs.set(container, messages);
+  state.lastOpts.set(container, { onFinish, model, target, tools: null });
+  let truncated = false;
   const previous = state.streams.get(container);
   previous?.abort();
   const controller = new AbortController();
@@ -125,14 +131,17 @@ async function streamInto(container, messages, { onFinish, model, target } = {})
       onRestart: () => {
         buffer = "";
         container.textContent = "";
-      }
+      },
+      onMeta: (meta) => { truncated = Boolean(meta.truncated); }
     });
     buffer = text || buffer;
     paint();
+    if (truncated) appendTruncation(container, buffer);
     if (!buffer.trim()) {
       container.innerHTML = `<p class="muted">模型没有返回内容。请检查模型名与 Base URL。</p>`;
       return "";
     }
+    state.lastText.set(container, buffer);
     onFinish?.(buffer);
     return buffer;
   } catch (error) {
@@ -146,12 +155,33 @@ async function streamInto(container, messages, { onFinish, model, target } = {})
   }
 }
 
+function appendTruncation(container, text) {
+  state.lastText.set(container, text);
+  container.insertAdjacentHTML("beforeend",
+    `<div class="trunc-note">输出达到上限被截断。<button class="link-btn" data-cont="1">继续生成</button>（设置里可调高「最大输出」）</div>`);
+}
+
+async function continueGeneration(container) {
+  const messages = state.lastMsgs.get(container);
+  const opts = state.lastOpts.get(container) || {};
+  const text = state.lastText.get(container) || "";
+  if (!messages) return;
+  const next = [...messages,
+    { role: "assistant", content: text },
+    { role: "user", content: "继续输出未完成的部分，从截断处接着写，不要重复已输出内容。" }];
+  container.querySelector(".trunc-note")?.remove();
+  if (opts.tools) await runRich(container, next, opts);
+  else await streamInto(container, next, opts);
+}
+
 function onStatusSafe(container, status) {
   container.innerHTML = `<p class="muted">${escapeHtml(status)}</p>`;
 }
 
 /** 带工具循环的富回答：模型可 read_paper / fetch_url；无工具时退回流式。 */
 async function runRich(container, messages, { target, tools, onFinish } = {}) {
+  state.lastMsgs.set(container, messages);
+  state.lastOpts.set(container, { target, tools, onFinish });
   if (!tools) return streamInto(container, messages, { target, onFinish });
   state.streams.get(container)?.abort();
   const controller = new AbortController();
@@ -187,6 +217,8 @@ async function runRich(container, messages, { target, tools, onFinish } = {}) {
     }
     const text = result.text;
     container.innerHTML = text ? renderRich(text) : `<p class="muted">模型没有返回内容。</p>`;
+    if (result.truncated) appendTruncation(container, text);
+    state.lastText.set(container, text);
     onFinish?.(text);
     return text;
   } catch (error) {
@@ -214,6 +246,15 @@ function toggleStopButtons() {
   $("stopFull").hidden = !busy($("fullOutput"));
   $("stopQa").hidden = !busy(state.qaAnswerEl);
   $("qaSubmit").hidden = busy(state.qaAnswerEl);
+}
+
+function bindContinue() {
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-cont]");
+    if (!button) return;
+    const container = button.closest(".answer");
+    if (container) continueGeneration(container);
+  });
 }
 
 function bindStop() {
@@ -262,6 +303,7 @@ function fillSettings() {
   $("fsPrimary").checked = settings.fsPrimary === true;
   $("idbKeepInput").value = String(settings.idbKeep || 30);
   $("temperatureInput").value = String(settings.temperature);
+  $("maxTokensInput").value = String(settings.maxTokens);
   $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
   $("embedEnabled").checked = settings.embedEnabled;
@@ -296,6 +338,7 @@ async function saveSettings({ silent = false } = {}) {
     fsPrimary: $("fsPrimary").checked,
     idbKeep: Number($("idbKeepInput").value),
     temperature: Number($("temperatureInput").value),
+    maxTokens: Number($("maxTokensInput").value),
     autoOpenPdf: $("autoOpenPdf").checked,
     targetLang: $("targetLangSelect").value,
     embedEnabled: $("embedEnabled").checked,
@@ -1686,6 +1729,7 @@ async function init() {
   bindPageInput();
   bindToc();
   bindStop();
+  bindContinue();
   bindVocab();
   bindKeys();
   bindOcr();

@@ -9,7 +9,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   apiKey: "",
   model: "gpt-4o-mini",
   temperature: 0.2,
-  maxTokens: 4096,
+  maxTokens: 8192,
   targetLang: "简体中文",
   autoOpenPdf: false,
   embedEnabled: false,
@@ -45,7 +45,7 @@ export function normalizeSettings(raw) {
   const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
   merged.temperature = clamp(Number(merged.temperature), 0, 1.5, DEFAULT_SETTINGS.temperature);
   merged.ragTopK = clamp(Number(merged.ragTopK), 2, 12, DEFAULT_SETTINGS.ragTopK);
-  merged.maxTokens = clamp(Number(merged.maxTokens), 256, 8192, DEFAULT_SETTINGS.maxTokens);
+  merged.maxTokens = clamp(Number(merged.maxTokens), 256, 32000, DEFAULT_SETTINGS.maxTokens);
   merged.baseUrl = String(merged.baseUrl || "").trim();
   merged.model = String(merged.model || "").trim();
   merged.kind = ["openai", "anthropic", "gemini"].includes(merged.kind) ? merged.kind : "openai";

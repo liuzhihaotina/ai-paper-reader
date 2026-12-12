@@ -40,8 +40,9 @@ export class AiClient {
     }
     if (message.type === "done") {
       this.pending.delete(message.id);
+      entry.onMeta?.({ truncated: Boolean(message.truncated) });
       entry.resolve(entry.raw
-        ? { text: message.text ?? entry.text, toolCalls: message.toolCalls || [], toolsDropped: Boolean(message.toolsDropped) }
+        ? { text: message.text ?? entry.text, toolCalls: message.toolCalls || [], toolsDropped: Boolean(message.toolsDropped), truncated: Boolean(message.truncated) }
         : (message.text ?? entry.text));
       return;
     }
@@ -60,11 +61,11 @@ export class AiClient {
     }
   }
 
-  chat({ messages, stream = true, onDelta, onRestart, signal, temperature, maxTokens, model, target, tools, raw = false }) {
+  chat({ messages, stream = true, onDelta, onRestart, onMeta, signal, temperature, maxTokens, model, target, tools, raw = false }) {
     const id = crypto.randomUUID();
     const port = this.connect();
     return new Promise((resolve, reject) => {
-      const entry = { text: "", onDelta, onRestart, resolve, reject, raw };
+      const entry = { text: "", onDelta, onRestart, onMeta, resolve, reject, raw };
       this.pending.set(id, entry);
       if (signal) {
         if (signal.aborted) {

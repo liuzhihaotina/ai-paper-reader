@@ -156,6 +156,7 @@ async function runChat(message, controller, port, retried = false) {
       const json = await response.json();
       const text = extractDelta(endpoint.kind, json);
       const toolCalls = extractToolCalls(endpoint.kind, json);
+      const truncated = isTruncated(endpoint.kind, json);
       // 非流式（工具循环）同样处理拒答回落
       const backupNonStream = visionCustom(settings);
       if (!toolCalls.length && message.target === "vision" && endpoint.source === "chat" &&
@@ -164,7 +165,7 @@ async function runChat(message, controller, port, retried = false) {
         endpoint = backupNonStream;
         continue;
       }
-      post(port, { type: "done", id, text: text || "", toolCalls, toolsDropped });
+      post(port, { type: "done", id, text: text || "", toolCalls, toolsDropped, truncated });
       return;
     }
 
@@ -176,6 +177,7 @@ async function runChat(message, controller, port, retried = false) {
     const decoder = new TextDecoder();
     let buffer = "";
     let full = "";
+    let truncated = false;
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -188,6 +190,7 @@ async function runChat(message, controller, port, retried = false) {
         if (data.trim() === "[DONE]") return;
         try {
           const json = JSON.parse(data);
+          if (isTruncated(endpoint.kind, json)) truncated = true;
           const delta = extractDelta(endpoint.kind, json);
           if (delta) {
             full += delta;
@@ -213,7 +216,7 @@ async function runChat(message, controller, port, retried = false) {
       post(port, { type: "restart", id });
       continue;
     }
-    post(port, { type: "done", id, text: full });
+    post(port, { type: "done", id, text: full, truncated });
     return;
     }
   } catch (error) {
@@ -236,6 +239,13 @@ async function runChat(message, controller, port, retried = false) {
  * 视觉路由：聊天模型先试；探测发现不会识图就回落单独视觉模型，并把结论写回设置。
  * 结论缓存后不再重复探测。
  */
+function isTruncated(kind, json) {
+  if (!json) return false;
+  if (kind === "anthropic") return json.stop_reason === "max_tokens";
+  if (kind === "gemini") return json.candidates?.[0]?.finishReason === "MAX_TOKENS";
+  return json.choices?.[0]?.finish_reason === "length";
+}
+
 async function resolveVision(settings, port) {
   const chat = settings.baseUrl && settings.model && (settings.apiKey || isLocalBase(settings.baseUrl))
     ? { kind: effectiveKind(settings.kind, settings.baseUrl), baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, source: "chat" }

@@ -105,7 +105,7 @@ export async function toolLoop({ client, messages, tools, model, retriever, targ
   for (let round = 0; round < maxRounds; round += 1) {
     onStatus?.(round === 0 ? "AI 正在查资料…" : "AI 继续推理…");
     const result = await client.chatRaw({ messages: history, tools, model, target, signal });
-    if (!result.toolCalls?.length) return { text: result.text || "", history, toolsDropped: Boolean(result.toolsDropped) };
+    if (!result.toolCalls?.length) return { text: result.text || "", history, toolsDropped: Boolean(result.toolsDropped), truncated: Boolean(result.truncated) };
     history.push({ role: "assistant", content: result.text || "", tool_calls: result.toolCalls });
     for (const call of result.toolCalls) {
       onStatus?.(`AI 调用 ${call.function?.name}…`);

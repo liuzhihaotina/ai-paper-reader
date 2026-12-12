@@ -32,6 +32,7 @@
 | 翻译按章节/页码范围 | ✅ | E2E+真机 | Kairos Introduction p.4–6 共 19 段 24.8s；段落缓存复用 |
 | 视觉接口独立 Base URL/Key/协议 | ✅ | E2E+真机 | 留空回落聊天配置；跨厂商真机验证 |
 | 识图能力自动探测 + 主动回落 | ✅ | E2E+真机 | 16x16 红图探测；结论写回设置不再重复探测；真机三路径：DeepSeek 能识图直用 / coder-flash 拒答回落 / qwen-long 400 回落 |
+| 输出截断检测+继续+上限可调 | ✅ | E2E+真机 | 默认 max_tokens 4096→8192(可调至32000)；finish_reason=length 检测→提示+一键继续；真机 42 KaTeX 完整收尾 |
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
 | 框选讲图 + 图文并茂渲染 | ✅ | E2E+真机 | 解读动作默认(自动判图/公式/表格)；SVG 消毒内联、HTML 沙箱 iframe、表格/KaTeX；真机 Figure 5 与式(1) 均正常 |
 | 回答公式 KaTeX 渲染 | ✅ | E2E+真机 | 先抽数学占位再 markdown 再回填，下标不被当斜体；代码围栏豁免；真机 35 个 KaTeX 节点 |
@@ -59,6 +60,7 @@
 - 2026-12-11 浮条加 ✕；点空白改 pointerdown（b2d0671）；修复 [hidden] 被 display:flex 覆盖导致浮条关不掉（9597584）。
 - 2026-12-11 页码改输入框回车跳转，越界夹取（15a8674）。
 - 2026-12-11 目录抽屉 + PDF 链接注解层（内部跳页/外部新标签）；Kairos3.2 真机验证（18a2c83）。
+- 2026-12-12 输出截断（用户"基线|best 像要生成表格但没生成"）：默认 max_tokens 4096 致富讲解 finish_reason=length 截断。修：默认 8192、设置可调 256-32000；SW 三家 finish_reason/stop_reason/MAX_TOKENS 检测→done.truncated；页面 appendTruncation 提示+「继续生成」按钮（带 assistant 已输出+继续指令重跑）；toolLoop 透传 truncated。E2E mock setTruncate 断言提示+继续后 SVG 出现；真机 DeepSeek 42 KaTeX+1 SVG+1 表完整收尾无截断。62 单测。另：SVG/HTML 按内容识别(a0acd92)修无语言代码块显示源码。
 - 2026-12-12 DeepSeek 完整适配（用户"我就要用deepseek"）：真凶=openai 分支序列化丢 tool_calls/tool_call_id→DeepSeek 422 missing tool_call_id(文案含 deserialize 触发旧翻协议→/v1/messages 550/404 连锁)。修：保留工具字段；彻底移除翻协议重试(错配已由 effectiveKind 按主机纠正)；400 带 tools 去 tools 降级+toolsDropped 两段式(先看图转写再带工具查全文)；interpret prompt 强制"裁切必 read_paper 补全"。真机 DeepSeek 解读自主 read_paper 读 p7/p8 补全式(1)，30 KaTeX+1 SVG。mock 加 tool_call_id 校验防回归。61 单测+E2E 双模式全过。
 - 2026-12-12 解读/问答工具循环（用户"AI应能自己读全文+fetch链接"）：core/tools.js PAPER_TOOLS(read_paper 按页/章节/关键词读原文; fetch_url 抓 http(s) 转纯文本截断, PDF 说明不可解析)；toolLoop 最多4轮执行回喂；provider 三家 tools/tool_result 形状映射+extractToolCalls；SW 非流式返回 toolCalls 且拒答回落同样生效；解读自带框选邻页原文 chunks；AiClient 20s 心跳防 MV3 SW 空闲30s 被杀(真机曾因此断连)。真机 qwen3-vl-plus 自主 read_paper 读 p8 补全截断公式, 28 KaTeX+1 SVG+3 表。E2E 断言 read_paper 与 fetch_url 回喂。bump 0.5.0, 59 单测。
 - 2026-12-12 讲图/拆公式合并为「解读」（用户：本质都是框图让AI解读）：SELECTION_TASKS.interpret 自动判图/公式/表格/文字再分别讲；chips 解读/解释/翻译/审稿；修"拆公式返回空"：流结束仍为空时 flipKind 换形状重试一次（多为协议形状不匹配致增量解析不出）。真机式(1) 解读输出 25 KaTeX+2 表格不再空。59 单测+E2E 全过。

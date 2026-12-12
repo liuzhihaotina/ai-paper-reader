@@ -1,6 +1,6 @@
 {
   "name": "ai-paper-reader",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "Chrome MV3 学术论文 AI 阅读助手：语境词典、选区解释、全文翻译、论文级 RAG 问答",

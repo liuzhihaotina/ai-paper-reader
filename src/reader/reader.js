@@ -18,7 +18,7 @@ import { FsSync, indexEntry } from "./fs-sync.js";
 import { cacheKey } from "./translate.js";
 import { getDocument } from "../../vendor/pdfjs/pdf.min.mjs";
 import { getFsHandle } from "../core/db.js";
-import { addVocab, attachDisk, deleteChat, deleteDoc, flushStore, getChat, getDoc, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, migrateIdbToDisk, mergeDuplicates, pruneIdb, putChat, putDoc, putModel, putOverview, putTranslation, removeVocab, setCurrentDoc, setMode, currentMode } from "./store.js";
+import { addVocab, attachDisk, deleteChat, deleteDoc, flushStore, getChat, getDoc, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, findBySource, migrateIdbToDisk, mergeDuplicates, pruneIdb, putChat, putDoc, putModel, putOverview, putTranslation, removeVocab, setCurrentDoc, setMode, currentMode } from "./store.js";
 
 const $ = (id) => document.getElementById(id);
 const md = window.markdownit({ html: false, linkify: true, breaks: true });
@@ -329,8 +329,9 @@ async function openFile(file) {
   await openBytes(bytes, { fileName: file.name });
 }
 
-async function openBytes(bytes, { docId = "", fileName = "", persist = true } = {}) {
+async function openBytes(bytes, { docId = "", fileName = "", persist = true, source = "" } = {}) {
   state.docId = docId || await contentId(bytes);
+  state.docSource = source || state.docSource || "";
   state.docTitle = fileName || "未命名论文";
   $("docTitle").textContent = "解析中…";
   showDocument(true);
@@ -366,6 +367,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
           fileName,
           pageCount: model.pages.length,
           createdAt: Date.now(),
+          source: state.docSource || "",
           bytes
         });
         await refreshRecent();
@@ -467,6 +469,12 @@ async function openUrl(raw) {
     toast("链接格式不对");
     return;
   }
+  const cachedId = await findBySource(url).catch(() => null);
+  if (cachedId) {
+    toast("命中 D 盘/本地缓存，免下载打开");
+    await loadRecent(cachedId);
+    return;
+  }
   toast("正在下载 PDF…", 4000);
   $("docTitle").textContent = "下载中…";
   try {
@@ -476,7 +484,7 @@ async function openUrl(raw) {
     const head = new TextDecoder().decode(new Uint8Array(bytes.slice(0, 5)));
     if (!head.startsWith("%PDF")) throw new Error("返回内容不是 PDF（可能需要登录或该站禁止抓取）");
     const fileName = decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).pop() || "paper.pdf");
-    await openBytes(bytes, { fileName: fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf` });
+    await openBytes(bytes, { fileName: fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf`, source: url });
   } catch (error) {
     $("docTitle").textContent = "未打开论文";
     toast(`下载失败：${error.message}`, 4200);
@@ -1458,6 +1466,9 @@ function bindFs() {
       $("fsPrimary").checked = true;
       await saveSettings();
       await applyStorageMode({ migrate: true });
+  if (currentMode() === "disk") {
+    mergeDuplicates().then((n) => { if (n) toast(`启动时合并了 ${n} 个重复副本`); }).catch(() => {});
+  }
       toast(`已选择目录：${state.fs.name}（磁盘为主存储）`);
       scheduleSync();
     } catch (error) {
@@ -1584,6 +1595,9 @@ async function init() {
   attachDisk(state.fs);
   await state.fs.restore().catch(() => {});
   await applyStorageMode({ migrate: true });
+  if (currentMode() === "disk") {
+    mergeDuplicates().then((n) => { if (n) toast(`启动时合并了 ${n} 个重复副本`); }).catch(() => {});
+  }
   // 句柄权限不跨会话保留：本会话第一次用户手势时自动弹授权，避免手动找按钮
   const autoRegrant = async () => {
     document.removeEventListener("pointerdown", autoRegrant, true);

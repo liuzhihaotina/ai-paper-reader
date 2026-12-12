@@ -260,7 +260,13 @@ async function main() {
   log("问答 + 引用通过:", citations.join(" | "));
 
   // 3.1 问答历史持久化：带 ?doc= 重开后对话仍在
-  if (process.env.APR_DISK) await page.waitForFunction(() => window.__APR_FS_BACKEND__.dump().index?.length, { timeout: 15000 });
+  if (process.env.APR_DISK) {
+    await page.waitForFunction(() => window.__APR_FS_BACKEND__.dump().index?.length, { timeout: 15000 });
+    await page.waitForFunction(() => {
+      const d = window.__APR_FS_BACKEND__.dump();
+      return Object.values(d.store).some((files) => files.some((f) => f.name === "qa.json" && f.content.includes('"question"')));
+    }, { timeout: 15000 });
+  }
   const docId = process.env.APR_DISK
     ? (await page.evaluate(() => window.__APR_FS_BACKEND__.dump())).index[0]?.id
     : await page.evaluate(() => new Promise((resolve, reject) => {
@@ -547,6 +553,12 @@ async function main() {
   const onlineTitle = await online.$eval("#docTitle", (node) => node.textContent.trim());
   if (!/Attention Is All You Need/i.test(onlineTitle)) throw new Error(`在线 PDF 标题不对：${onlineTitle}`);
   log("在线 PDF 直链打开通过");
+  const pdfDownloads = mock.requests.filter((r) => r.url === "/paper.pdf").length;
+  await online.goto(`chrome-extension://${extensionId}/src/reader/reader.html?url=${encodeURIComponent(`${mock.baseUrl.replace(/\/v1$/, "")}/paper.pdf`)}`, { waitUntil: "domcontentloaded" });
+  await online.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  const pdfDownloads2 = mock.requests.filter((r) => r.url === "/paper.pdf").length;
+  if (pdfDownloads2 !== pdfDownloads) throw new Error(`二次打开同 URL 又下载了：${pdfDownloads}→${pdfDownloads2}`);
+  log("同 URL 二次打开命中缓存免下载通过");
 
   // 6. 设置「自动接管」后，普通 PDF 链接直接进阅读器
   await online.evaluate(async () => {

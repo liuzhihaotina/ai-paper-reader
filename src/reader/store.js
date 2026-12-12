@@ -5,6 +5,7 @@
 
 import * as idb from "../core/db.js";
 import { paperDirName } from "../core/fs-cache.js";
+import { contentId } from "../core/hash.js";
 
 const TEXT_FILES = ["meta.json", "paragraphs.json", "cache.json", "qa.json", "vocab.json", "overviews.json"];
 
@@ -91,11 +92,49 @@ class DiskStore {
 
   async putDoc(doc) {
     const state = await this.load(doc.id);
-    state.meta = { id: doc.id, title: doc.title, fileName: doc.fileName, pageCount: doc.pageCount, createdAt: doc.createdAt, source: doc.source || "" };
+    const hash = doc.bytes ? await contentId(doc.bytes) : "";
+    // 同内容已有目录（哪怕旧随机 id）→ 并入它，不另建文件夹
+    if (hash) {
+      const names = await this.fs.backend.listDirs();
+      for (const name of names) {
+        const metaRaw = await this.fs.backend.readFile(name, "meta.json").catch(() => null);
+        if (!metaRaw) continue;
+        const meta = JSON.parse(metaRaw);
+        if (meta.hash === hash && meta.id !== doc.id) {
+          const old = await this.load(meta.id);
+          Object.assign(state.cache.translations, old.cache.translations);
+          Object.assign(state.cache.ocr, old.cache.ocr);
+          Object.assign(state.cache.vectors, old.cache.vectors);
+          for (const turn of old.qa) if (!state.qa.some((t) => t.question === turn.question)) state.qa.push(turn);
+          for (const item of old.vocab) if (!state.vocab.some((v) => v.id === item.id)) state.vocab.push(item);
+          Object.assign(state.overviews, old.overviews);
+          if (!state.paragraphs && old.paragraphs) state.paragraphs = old.paragraphs;
+          this.dirs = this.dirs || new Map();
+          this.dirs.set(doc.id, name);
+          await this.fs.backend.removeDir(name);
+          this.docs.delete(meta.id);
+          break;
+        }
+      }
+    }
+    state.meta = { id: doc.id, title: doc.title, fileName: doc.fileName, pageCount: doc.pageCount, createdAt: doc.createdAt, source: doc.source || "", hash };
     if (doc.bytes) state.bytes = doc.bytes;
     this.docs.set(doc.id, state);
     this.touch(doc.id, "meta.json", "paper.pdf");
     await this.flush(doc.id);
+  }
+
+  /** 按来源 URL 找已缓存论文（免二次下载）。 */
+  async findBySource(url) {
+    if (!url) return null;
+    const names = await this.fs.backend.listDirs();
+    for (const name of names) {
+      const raw = await this.fs.backend.readFile(name, "meta.json").catch(() => null);
+      if (!raw) continue;
+      const meta = JSON.parse(raw);
+      if (meta.source === url) return meta.id;
+    }
+    return null;
   }
 
   async getDoc(docId) {
@@ -191,6 +230,7 @@ class DiskStore {
     const state = await this.load(docId);
     state.qa = turns;
     this.touch(docId, "qa.json");
+    await this.flush(docId);
   }
 
   async deleteChat(docId) {
@@ -294,6 +334,14 @@ export const listVocab = () => pick().listVocab();
 export const removeVocab = (id) => pick().removeVocab(id);
 export const getOverviews = (id) => pick().getOverviews(id);
 export const putOverview = (id, task, text) => pick().putOverview(id, task, text);
+export const findBySource = (url) => (mode === "disk" && disk?.ready ? disk.findBySource(url) : idbFindBySource(url));
+
+async function idbFindBySource(url) {
+  if (!url) return null;
+  const docs = await idb.listDocs();
+  return docs.find((doc) => doc.source === url)?.id || null;
+}
+
 export const putModel = (id, model) => (mode === "disk" && disk?.ready ? disk.putModel(id, model) : Promise.resolve());
 export const getModel = (id) => (mode === "disk" && disk?.ready ? disk.getModel(id) : Promise.resolve(null));
 export const flushStore = () => (mode === "disk" && disk?.ready ? disk.flushAll() : Promise.resolve());

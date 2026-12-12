@@ -1435,8 +1435,12 @@ function bindFs() {
   $("fsPick").addEventListener("click", async () => {
     try {
       await state.fs.pick();
-      await refreshFsUi();
-      toast(`已选择目录：${state.fs.name}`);
+      // 首次选目录即按用户意图切磁盘为主，并迁移浏览器旧缓存
+      state.settings.fsPrimary = true;
+      $("fsPrimary").checked = true;
+      await saveSettings();
+      await applyStorageMode({ migrate: true });
+      toast(`已选择目录：${state.fs.name}（磁盘为主存储）`);
       scheduleSync();
     } catch (error) {
       if (error?.name !== "AbortError") toast(`选择目录失败：${error.message}`);

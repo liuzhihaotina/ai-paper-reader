@@ -224,7 +224,8 @@ async function runChat(message, controller, port, retried = false) {
       await new Promise((r) => setTimeout(r, 1200));
       return runChat(message, controller, port, true);
     }
-    post(port, { type: "error", id, message: `${error?.message || String(error)}（检查网络/代理；框选图已压缩仍失败多为代理拦截该域名）` });
+    const where = (() => { try { const u = new URL(request.url); return `${u.host}${u.pathname}`; } catch { return ""; } })();
+    post(port, { type: "error", id, message: `${error?.message || String(error)}${where ? `（${where}）` : ""}——多为系统代理拦截/节点故障；可临时关代理或在代理规则直连 aliyuncs.com` });
   }
 }
 

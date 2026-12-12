@@ -329,7 +329,7 @@ async function main() {
   await page.mouse.move(paneBox.x + 420, paneBox.y + 330, { steps: 6 });
   await page.mouse.up();
   await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
-  const thumbVisible = await page.$eval("#ctxThumb", (node) => !node.hidden && node.src.startsWith("data:image/png"));
+  const thumbVisible = await page.$eval("#ctxThumb", (node) => !node.hidden && node.src.startsWith("data:image/"));
   if (!thumbVisible) throw new Error("框选截图没有显示在上下文卡片");
   const visionRequest = visionMock.requests.find((request) =>
     (request.body.messages || []).some((message) => Array.isArray(message.content) &&

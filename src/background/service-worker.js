@@ -83,7 +83,7 @@ function post(port, message) {
   }
 }
 
-async function runChat(message, controller, port) {
+async function runChat(message, controller, port, retried = false) {
   const { id } = message;
   try {
     const settings = await readSettings();
@@ -218,7 +218,13 @@ async function runChat(message, controller, port) {
       post(port, { type: "done", id, text: "", aborted: true });
       return;
     }
-    post(port, { type: "error", id, message: error?.message || String(error) });
+    // 网络层瞬时失败（Failed to fetch）自动重试一次
+    if (!retried && /failed to fetch|network|load failed/i.test(String(error?.message || ""))) {
+      retried = true;
+      await new Promise((r) => setTimeout(r, 1200));
+      return runChat(message, controller, port, true);
+    }
+    post(port, { type: "error", id, message: `${error?.message || String(error)}（检查网络/代理；框选图已压缩仍失败多为代理拦截该域名）` });
   }
 }
 

@@ -300,14 +300,17 @@ export class PdfViewer {
     const sw = Math.min(canvas.width - sx, (best.right - best.left) * ratio);
     const sh = Math.min(canvas.height - sy, (best.bottom - best.top) * ratio);
     if (sw < 4 || sh < 4) return null;
+    // 降采样 + JPEG：避免数 MB 的 PNG 被网关断连（Failed to fetch）
+    const MAX_W = 1600;
+    const ratioOut = Math.min(1, MAX_W / sw);
     const out = document.createElement("canvas");
-    out.width = Math.floor(sw);
-    out.height = Math.floor(sh);
+    out.width = Math.max(1, Math.floor(sw * ratioOut));
+    out.height = Math.max(1, Math.floor(sh * ratioOut));
     out.getContext("2d").drawImage(canvas, sx, sy, sw, sh, 0, 0, out.width, out.height);
-    const dataUrl = out.toDataURL("image/png");
+    const dataUrl = out.toDataURL("image/jpeg", 0.85);
     return {
       page: Number(best.shell.dataset.page),
-      image: { mime: "image/png", base64: dataUrl.split(",")[1] },
+      image: { mime: "image/jpeg", base64: dataUrl.split(",")[1] },
       dataUrl
     };
   }

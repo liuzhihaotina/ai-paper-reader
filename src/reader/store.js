@@ -68,7 +68,8 @@ class DiskStore {
   async flush(docId) {
     const state = this.docs.get(docId);
     if (!state || !state.meta || !state.dirty.size) return;
-    const dir = paperDirName(state.meta);
+    // 复用已有目录：标题变化也不另建文件夹
+    const dir = this.dirs?.get(docId) || await this.findDir(docId) || paperDirName(state.meta);
     this.dirs = this.dirs || new Map();
     this.dirs.set(docId, dir);
     const files = [
@@ -333,6 +334,84 @@ export async function pruneIdb(keep = 30) {
     await idb.deleteChat(doc.id);
   }
   return old.length;
+}
+
+/** 合并同一份 PDF 的重复目录/记录（按内容哈希分组）。 */
+export async function mergeDuplicates() {
+  const { contentId } = await import("../core/hash.js");
+  let merged = 0;
+  if (mode === "disk" && disk?.ready) {
+    const names = await disk.fs.backend.listDirs();
+    const groups = new Map();
+    for (const name of names) {
+      const bytes = await disk.fs.backend.readFile(name, "paper.pdf").catch(() => null);
+      if (!bytes) continue;
+      const key = await contentId(bytes);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(name);
+    }
+    for (const dirs of groups.values()) {
+      if (dirs.length < 2) continue;
+      const states = [];
+      for (const name of dirs) {
+        const files = await disk.fs.backend.readPaper(name);
+        states.push({ name, files });
+      }
+      const score = (s) => {
+        const qa = s.files["qa.json"] ? JSON.parse(s.files["qa.json"]).turns?.length || 0 : 0;
+        const cache = s.files["cache.json"] ? Object.keys(JSON.parse(s.files["cache.json"]).translations || {}).length : 0;
+        return qa * 100 + cache;
+      };
+      states.sort((a, b) => score(b) - score(a));
+      const keeper = states[0];
+      const meta = JSON.parse(keeper.files["meta.json"]);
+      const state = await disk.load(meta.id);
+      for (const other of states.slice(1)) {
+        const ometa = JSON.parse(other.files["meta.json"]);
+        const ostate = await disk.load(ometa.id);
+        Object.assign(state.cache.translations, ostate.cache.translations);
+        Object.assign(state.cache.ocr, ostate.cache.ocr);
+        Object.assign(state.cache.vectors, ostate.cache.vectors);
+        for (const turn of ostate.qa) if (!state.qa.some((t) => t.question === turn.question)) state.qa.push(turn);
+        for (const item of ostate.vocab) if (!state.vocab.some((v) => v.id === item.id)) state.vocab.push(item);
+        Object.assign(state.overviews, ostate.overviews);
+        if (!state.paragraphs && ostate.paragraphs) state.paragraphs = ostate.paragraphs;
+        await disk.flush(ometa.id);
+        await disk.fs.backend.removeDir(other.name);
+        disk.docs.delete(ometa.id);
+        disk.dirs?.delete(ometa.id);
+        merged += 1;
+      }
+      state.dirty.add("meta.json");
+      await disk.flush(meta.id);
+    }
+  } else {
+    const docs = await idb.listDocs();
+    const groups = new Map();
+    for (const doc of docs) {
+      if (!doc.bytes) continue;
+      const key = await contentId(doc.bytes);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(doc);
+    }
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      const keeper = list[0];
+      for (const other of list.slice(1)) {
+        const turns = await idb.getChat(other.id);
+        const keepTurns = await idb.getChat(keeper.id);
+        for (const turn of turns) if (!keepTurns.some((t) => t.question === turn.question)) keepTurns.push(turn);
+        await idb.putChat(keeper.id, keepTurns);
+        const vocab = (await idb.listVocab()).filter((v) => v.title === other.title);
+        for (const item of vocab) await idb.addVocab({ ...item, title: keeper.title });
+        await idb.deleteDoc(other.id);
+        await idb.deleteChat(other.id);
+        merged += 1;
+      }
+    }
+  }
+  return merged;
 }
 
 export { TEXT_FILES };

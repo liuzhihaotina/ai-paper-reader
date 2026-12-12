@@ -13,11 +13,12 @@ import { presetById } from "../core/provider.js";
 import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
 import { createRichRenderer } from "../core/math.js";
+import { contentId } from "../core/hash.js";
 import { FsSync, indexEntry } from "./fs-sync.js";
 import { cacheKey } from "./translate.js";
 import { getDocument } from "../../vendor/pdfjs/pdf.min.mjs";
 import { getFsHandle } from "../core/db.js";
-import { addVocab, attachDisk, deleteChat, deleteDoc, flushStore, getChat, getDoc, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, migrateIdbToDisk, pruneIdb, putChat, putDoc, putModel, putOverview, putTranslation, removeVocab, setCurrentDoc, setMode, currentMode } from "./store.js";
+import { addVocab, attachDisk, deleteChat, deleteDoc, flushStore, getChat, getDoc, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, migrateIdbToDisk, mergeDuplicates, pruneIdb, putChat, putDoc, putModel, putOverview, putTranslation, removeVocab, setCurrentDoc, setMode, currentMode } from "./store.js";
 
 const $ = (id) => document.getElementById(id);
 const md = window.markdownit({ html: false, linkify: true, breaks: true });
@@ -316,7 +317,7 @@ async function openFile(file) {
 }
 
 async function openBytes(bytes, { docId = "", fileName = "", persist = true } = {}) {
-  state.docId = docId || crypto.randomUUID();
+  state.docId = docId || await contentId(bytes);
   state.docTitle = fileName || "未命名论文";
   $("docTitle").textContent = "解析中…";
   showDocument(true);
@@ -1328,6 +1329,7 @@ async function refreshFsUi() {
     ? `目录：${state.fs.name} · 主存储：${currentMode() === "disk" ? "磁盘（IndexedDB 仅句柄）" : "浏览器 IndexedDB（磁盘为镜像）"}${state.fs.lastError ? ` · 上次写入失败：${state.fs.lastError}` : ""}`
     : saved ? "已选目录但未授权，点「授权目录」" : "未选择目录（缓存仅在浏览器 IndexedDB）";
   $("fsMigrate").hidden = !state.fs.ready;
+  $("fsMergeDup").hidden = !state.fs.ready && currentMode() !== "idb";
   $("fsRegrant").hidden = state.fs.ready || !saved;
   $("fsSyncAll").hidden = !state.fs.ready;
   $("fsForget").hidden = !saved;
@@ -1459,6 +1461,7 @@ function bindFs() {
   $("fsSyncAll").addEventListener("click", () => syncAllPapers().catch((error) => toast(`同步失败：${error.message}`)));
   $("fsPrimary").addEventListener("change", () => applyStorageMode({ migrate: true }).catch((error) => toast(`切换失败：${error.message}`)));
   $("fsMigrate").addEventListener("click", () => migrateIdbToDisk().then((n) => toast(n ? `已迁移 ${n} 篇` : "浏览器里没有待迁移缓存")).catch((error) => toast(`迁移失败：${error.message}`)));
+  $("fsMergeDup").addEventListener("click", () => mergeDuplicates().then((n) => toast(n ? `已合并 ${n} 个重复副本` : "没有重复副本")).catch((error) => toast(`合并失败：${error.message}`)));
 }
 
 function bindSplitter() {

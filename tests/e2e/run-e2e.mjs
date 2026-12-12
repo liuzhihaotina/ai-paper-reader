@@ -505,6 +505,24 @@ async function main() {
   await page.screenshot({ path: path.join(tmpDir, "e2e-translate.png") });
   screenshots.push("e2e-translate.png");
 
+  // 4.13 同一篇二次打开不新建目录/记录（内容哈希定 docId）
+  const dirsBefore = (await page.evaluate(() => window.__APR_FS_BACKEND__.dump())).store;
+  const beforeCount = Object.keys(dirsBefore).length;
+  await (await page.$("#fileInput")).uploadFile(pdfPath);
+  await page.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  await new Promise((r) => setTimeout(r, 1200));
+  const afterDump = await page.evaluate(() => window.__APR_FS_BACKEND__.dump());
+  if (Object.keys(afterDump.store).length !== beforeCount) throw new Error("同一篇二次打开新建了目录");
+  if (!process.env.APR_DISK) {
+    const idbCount = await page.evaluate(() => new Promise((res, rej) => {
+      const q = indexedDB.open("ai-paper-reader");
+      q.onsuccess = () => { const g = q.result.transaction("docs", "readonly").objectStore("docs").count(); g.onsuccess = () => res(g.result); g.onerror = () => rej(g.error); };
+      q.onerror = () => rej(q.error);
+    }));
+    if (idbCount !== 2) throw new Error(`同一篇二次打开新建了 IDB 记录：${idbCount}`);
+  }
+  log("同一篇二次打开复用目录/记录通过");
+
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();
   online.on("pageerror", (error) => pageErrors.push(`online: ${error.message}`));

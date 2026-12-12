@@ -49,3 +49,13 @@ test("indexEntry 带计数", () => {
   assert.equal(entry.dir, "T-d1");
   assert.equal(entry.qa, 2);
 });
+
+test("contentId：同内容同 ID，不同内容不同 ID", async () => {
+  const { contentId } = await import("../src/core/hash.js");
+  const a = new Uint8Array([1, 2, 3]).buffer;
+  const b = new Uint8Array([1, 2, 3]).buffer;
+  const c = new Uint8Array([1, 2, 4]).buffer;
+  assert.equal(await contentId(a), await contentId(b));
+  assert.notEqual(await contentId(a), await contentId(c));
+  assert.match(await contentId(a), /^[0-9a-f]{32}$/);
+});

@@ -108,8 +108,8 @@ async function runChat(message, controller, port, retried = false) {
     let tools = message.tools || undefined;
     let toolsDropped = false;
     const caps = (await chrome.storage.local.get("modelCaps")).modelCaps || {};
-    let maxTokens = message.maxTokens || settings.maxTokens || 8192;
-    if (!maxTokens) maxTokens = caps[endpoint.model] || 32000; // 0 = 放开：从探顶值开始
+    const requested = message.maxTokens ?? settings.maxTokens;
+    let maxTokens = requested === 0 ? (caps[endpoint.model] || 32000) : (requested || 8192); // 0 = 放开：从探顶值开始
     for (let attempt = 0; ; attempt += 1) {
     const request = buildChatRequest({
       kind: endpoint.kind,
@@ -225,7 +225,7 @@ async function runChat(message, controller, port, retried = false) {
       post(port, { type: "restart", id });
       continue;
     }
-    rememberCap(endpoint.model, maxTokens);
+    await rememberCap(endpoint.model, maxTokens);
     post(port, { type: "done", id, text: full, truncated });
     return;
     }

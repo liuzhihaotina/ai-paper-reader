@@ -288,6 +288,11 @@ function toggleStopButtons() {
 
 function bindContinue() {
   document.addEventListener("click", (event) => {
+    const regen = event.target.closest("[data-regen]");
+    if (regen) {
+      askVision(state.ctx?.action || "interpret", true);
+      return;
+    }
     const button = event.target.closest("[data-cont]");
     if (!button) return;
     const container = button.closest(".answer");
@@ -1513,7 +1518,7 @@ function runVision({ page, image, dataUrl }) {
     { label: "解读", action: "interpret", title: "结构化全面解读：判类型→逐块讲→支撑论点/局限", onClick: () => askVision("interpret") },
     { label: "翻译图中文字", action: "translate", onClick: () => askVision("translate") },
     { label: "审稿视角", action: "critique", onClick: () => askVision("critique") },
-    { label: "结合图发问", action: "ask", title: "带着这张图去问答页追问", onClick: () => focusFollowup() }
+    { label: "重新生成", action: "regen", title: "忽略缓存重新调用模型", onClick: () => askVision(state.ctx?.action || "interpret", true) }
   ]);
   $("followupForm").hidden = false;
   $("followupInput").placeholder = "结合这张图追问…";
@@ -1521,12 +1526,32 @@ function runVision({ page, image, dataUrl }) {
   askVision("interpret");
 }
 
-function askVision(action) {
+function visionCacheKey(ctx, action) {
+  const model = visionTarget(state.settings)?.model || state.settings.model;
+  return `v:${state.docId}:${hashString(ctx.image.base64)}:${action}:${model}`;
+}
+
+async function askVision(action, force = false) {
   const ctx = state.ctx;
   if (!ctx || ctx.kind !== "vision") return;
   if (!isVisionReady(state.settings)) return showModelHint($("understandAnswer"));
   ctx.action = action;
   document.querySelectorAll("#ctxActions .chip").forEach((chip) => chip.classList.toggle("active", chip.dataset.action === action));
+  const key = visionCacheKey(ctx, action);
+  if (!force) {
+    const cached = await getTranslation(key).catch(() => "");
+    if (cached) {
+      const container = $("understandAnswer");
+      container.innerHTML = renderRich(cached);
+      fitAsciiArt(container);
+      container.insertAdjacentHTML("beforeend", `<p class="muted cache-note">命中缓存解读，未重新调用模型。<button class="link-btn" data-regen="1">重新生成</button></p>`);
+      state.lastText.set(container, cached);
+      state.lastMsgs.set(container, []);
+      state.lastOpts.set(container, { target: "vision", tools: toolsFor("vision") });
+      state.lastUnderstand = cached;
+      return;
+    }
+  }
   const nearby = (state.model?.paragraphs || [])
     .filter((p) => !p.heading && p.page >= ctx.page && p.page <= ctx.page + 1)
     .slice(0, 6)
@@ -1537,7 +1562,10 @@ function askVision(action) {
   runRich($("understandAnswer"), messages, {
     target: "vision",
     tools: toolsFor("vision"),
-    onFinish: (text) => { state.lastUnderstand = text; }
+    onFinish: (text) => {
+      state.lastUnderstand = text;
+      if (text) putTranslation(key, text).catch(() => {});
+    }
   });
 }
 

@@ -440,37 +440,51 @@ async function main() {
   if (!chatVisionRequest) throw new Error("chatCanSee 模式下框选没有走聊天接口");
   log("聊天模型识图模式通过（无需另填视觉模型）");
 
-  // 4.8 自动探测成功：清除结论 + 聊天 mock 开启识图 → 探测后直接用聊天
-  await page.evaluate(async () => {
-    const { settings } = await chrome.storage.local.get("settings");
-    await chrome.storage.local.set({ settings: { ...settings, visionModel: "", chatCanSee: false, chatVisionFailed: false } });
-  });
-  await page.click("#cropBtn");
-  const paneBox3 = await (await page.$("#pdfPane")).boundingBox();
-  await page.mouse.move(paneBox3.x + 100, paneBox3.y + 200);
-  await page.mouse.down();
-  await page.mouse.move(paneBox3.x + 360, paneBox3.y + 290, { steps: 6 });
-  await page.mouse.up();
-  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
-  const learnedOk = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
+  // 4.8 自动探测成功：全新标签+清空存储，隔离历史状态
+  mock.setVision(true);
+  const probePage = await browser.newPage();
+  await probePage.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
+  await probePage.evaluate(async (baseUrl) => {
+    await chrome.storage.local.clear();
+    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: false, chatVisionFailed: false, visionModel: "", embedEnabled: false } });
+  }, mock.baseUrl);
+  await probePage.reload({ waitUntil: "domcontentloaded" });
+  await (await probePage.$("#fileInput")).uploadFile(pdfPath);
+  await probePage.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  await probePage.click("#cropBtn");
+  const probePane = await (await probePage.$("#pdfPane")).boundingBox();
+  await probePage.mouse.move(probePane.x + 110, probePane.y + 210);
+  await probePage.mouse.down();
+  await probePage.mouse.move(probePane.x + 360, probePane.y + 290, { steps: 6 });
+  await probePage.mouse.up();
+  await waitText(probePage, "#understandAnswer", "scaled dot-product", 30000);
+  const learnedOk = await probePage.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
   if (learnedOk.chatCanSee !== true) throw new Error("探测成功结论没有写回设置");
+  await probePage.close();
   log("自动探测成功 → 直接用聊天模型通过");
 
-  // 4.9 手动勾选错误：chatCanSee=true 但聊天不吃图 → 400 回落视觉并纠正结论
-  await page.evaluate(async ({ visionUrl }) => {
-    const { settings } = await chrome.storage.local.get("settings");
-    await chrome.storage.local.set({ settings: { ...settings, visionModel: "mock-vision", visionBaseUrl: visionUrl, visionApiKey: "vision-key", chatCanSee: true, chatVisionFailed: false } });
-  }, { visionUrl: visionMock.baseUrl });
+  // 4.9 手动勾选错误：独立标签隔离存储竞态
   mock.setVision(false);
-  await page.click("#cropBtn");
-  const paneBox4 = await (await page.$("#pdfPane")).boundingBox();
-  await page.mouse.move(paneBox4.x + 100, paneBox4.y + 200);
-  await page.mouse.down();
-  await page.mouse.move(paneBox4.x + 340, paneBox4.y + 280, { steps: 6 });
-  await page.mouse.up();
-  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
-  const corrected = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
+  const misPage = await browser.newPage();
+  await misPage.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
+  await misPage.evaluate(async ({ baseUrl, visionUrl }) => {
+    await chrome.storage.local.clear();
+    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, chatVisionFailed: false, visionModel: "mock-vision", visionBaseUrl: visionUrl, visionApiKey: "vk", embedEnabled: false } });
+  }, { baseUrl: mock.baseUrl, visionUrl: visionMock.baseUrl });
+  await misPage.reload({ waitUntil: "domcontentloaded" });
+  await (await misPage.$("#fileInput")).uploadFile(pdfPath);
+  await misPage.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  await misPage.click("#cropBtn");
+  const misPane = await (await misPage.$("#pdfPane")).boundingBox();
+  await misPage.mouse.move(misPane.x + 120, misPane.y + 220);
+  await misPage.mouse.down();
+  await misPage.mouse.move(misPane.x + 340, misPane.y + 280, { steps: 6 });
+  await misPage.mouse.up();
+  await waitText(misPage, "#understandAnswer", "scaled dot-product", 30000);
+  const corrected = await misPage.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
   if (corrected.chatVisionFailed !== true || corrected.chatCanSee !== false) throw new Error("手动勾选错误后结论没有纠正");
+  await misPage.close();
+  mock.setVision(true);
   log("手动勾选错误 → 400 回落视觉并纠正结论通过");
 
   // 4.10 协议错配回归：聊天 anthropic + 视觉兼容接口 → 视觉请求必须是 image_url 形状
@@ -500,7 +514,7 @@ async function main() {
   });
   await page.click("#cropBtn");
   const paneBox6 = await (await page.$("#pdfPane")).boundingBox();
-  await page.mouse.move(paneBox6.x + 100, paneBox6.y + 200);
+  await page.mouse.move(paneBox6.x + 130, paneBox6.y + 230);
   await page.mouse.down();
   await page.mouse.move(paneBox6.x + 300, paneBox6.y + 260, { steps: 6 });
   await page.mouse.up();
@@ -584,9 +598,9 @@ async function main() {
   mock.setRejectTools(true);
   await page.click("#cropBtn");
   const paneBox8 = await (await page.$("#pdfPane")).boundingBox();
-  await page.mouse.move(paneBox8.x + 100, paneBox8.y + 200);
+  await page.mouse.move(paneBox8.x + 140, paneBox8.y + 240);
   await page.mouse.down();
-  await page.mouse.move(paneBox8.x + 300, paneBox8.y + 260, { steps: 6 });
+  await page.mouse.move(paneBox8.x + 300, paneBox8.y + 270, { steps: 6 });
   await page.mouse.up();
   await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
   const dropped = mock.requests.filter((r) => r.body.tools?.length && (r.body.messages || []).some((m) => Array.isArray(m.content))).length;
@@ -603,9 +617,9 @@ async function main() {
   mock.setTruncate(true);
   await page.click("#cropBtn");
   const paneBox9 = await (await page.$("#pdfPane")).boundingBox();
-  await page.mouse.move(paneBox9.x + 100, paneBox9.y + 200);
+  await page.mouse.move(paneBox9.x + 150, paneBox9.y + 250);
   await page.mouse.down();
-  await page.mouse.move(paneBox9.x + 300, paneBox9.y + 260, { steps: 6 });
+  await page.mouse.move(paneBox9.x + 310, paneBox9.y + 280, { steps: 6 });
   await page.mouse.up();
   await page.waitForSelector("#understandAnswer .trunc-note [data-cont]", { timeout: 60000 });
   const autoRounds = mock.requests.filter((r) => (r.body.messages || []).some((m) => m.role === "user" && /接着输出剩余内容/.test(String(m.content)))).length;
@@ -629,12 +643,15 @@ async function main() {
   mock.setMaxCap(4096);
   await page.click("#cropBtn");
   const paneBox10 = await (await page.$("#pdfPane")).boundingBox();
-  await page.mouse.move(paneBox10.x + 100, paneBox10.y + 200);
+  await page.mouse.move(paneBox10.x + 160, paneBox10.y + 260);
   await page.mouse.down();
-  await page.mouse.move(paneBox10.x + 300, paneBox10.y + 260, { steps: 6 });
+  await page.mouse.move(paneBox10.x + 320, paneBox10.y + 290, { steps: 6 });
   await page.mouse.up();
-  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
-  const capped = mock.requests.some((r) => r.body.max_tokens === 4096);
+  const t0 = Date.now();
+  const isCapped = (r) => r.body.max_tokens === 4096 && (r.body.messages || []).some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"));
+  while (Date.now() - t0 < 30000 && !mock.requests.some(isCapped)) await new Promise((r) => setTimeout(r, 300));
+  await new Promise((r) => setTimeout(r, 800));
+  const capped = mock.requests.some(isCapped);
   if (!capped) throw new Error("没有折半探到模型上限 4096");
   const caps = await page.evaluate(async () => (await chrome.storage.local.get("modelCaps")).modelCaps);
   if (caps?.["mock-model"] !== 4096) throw new Error(`上限未记住：${JSON.stringify(caps)}`);
@@ -658,6 +675,21 @@ async function main() {
   const thumb = await page.$(".qa-turn .qa-thumb");
   if (!thumb) throw new Error("问答里没有框选图缩略图");
   log("结合图发问通过");
+
+  // 4.20 解读缓存：同框选再点不重新生成；重新生成按钮才调用
+  const reqBefore = mock.requests.length;
+  await page.click("#cropBtn");
+  const paneBox11 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox11.x + 160, paneBox11.y + 260);
+  await page.mouse.down();
+  await page.mouse.move(paneBox11.x + 320, paneBox11.y + 290, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForSelector("#understandAnswer .cache-note", { timeout: 30000 });
+  if (mock.requests.length !== reqBefore) throw new Error("缓存命中仍调用了模型");
+  await page.click("#understandAnswer .cache-note [data-regen]");
+  await page.waitForFunction(() => !document.querySelector("#understandAnswer .cache-note"), { timeout: 30000 });
+  if (mock.requests.length <= reqBefore) throw new Error("重新生成没有调用模型");
+  log("解读缓存 + 显式重新生成通过");
 
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();

@@ -623,11 +623,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
   -webkit-user-select: none;
 }
 .paint-overlay * { user-select: none; -webkit-user-select: none; pointer-events: none; }
-.paint-stroke {
+.paint-canvas {
   position: absolute;
-  background: rgba(250, 204, 21, .45);
-  border-radius: 2px;
+  left: 0; top: 0;
   pointer-events: none;
+  z-index: 1;
 }
 .paint-hl {
   position: absolute;

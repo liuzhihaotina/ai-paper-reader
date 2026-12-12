@@ -1526,6 +1526,7 @@ function enterPaint() {
   overlay.hidden = false;
   state.paintMode = true;
   $("paintBtn").classList.add("active");
+  overlay.querySelector(".paint-canvas")?.remove();
 }
 
 function exitPaint() {
@@ -1564,48 +1565,75 @@ function bindPaint() {
   });
   $("clearPaint").addEventListener("click", clearPaint);
   const overlay = $("paintOverlay");
-  let strokes = [];
-  let last = null;
-  const toLocal = (event) => {
+  let points = [];
+  let drawing = false;
+  const BRUSH = 12;
+  const canvas = document.createElement("canvas");
+  canvas.className = "paint-canvas";
+  overlay.append(canvas);
+  let ctx2d = null;
+  let dpr = 1;
+
+  const sizeCanvas = () => {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(overlay.clientWidth * dpr);
+    canvas.height = Math.floor(overlay.clientHeight * dpr);
+    canvas.style.width = `${overlay.clientWidth}px`;
+    canvas.style.height = `${overlay.clientHeight}px`;
+    ctx2d = canvas.getContext("2d");
+    ctx2d.scale(dpr, dpr);
+    ctx2d.strokeStyle = "rgba(250, 204, 21, .55)";
+    ctx2d.lineWidth = BRUSH * 2;
+    ctx2d.lineCap = "round";
+    ctx2d.lineJoin = "round";
+  };
+
+  const clearCanvas = () => {
+    if (!ctx2d) return;
+    ctx2d.clearRect(0, 0, overlay.clientWidth, overlay.clientHeight);
+  };
+
+  const localPoint = (event) => {
     const box = overlay.getBoundingClientRect();
     return { x: event.clientX - box.left, y: event.clientY - box.top };
   };
-  const clearLive = () => {
-    for (const node of overlay.querySelectorAll(".paint-stroke")) node.remove();
-  };
+
   overlay.addEventListener("pointerdown", (event) => {
     event.preventDefault();
-    strokes = [];
-    clearLive();
-    last = { x: event.clientX, y: event.clientY };
+    if (!ctx2d) sizeCanvas();
+    clearCanvas();
+    points = [localPoint(event)];
+    drawing = true;
     try { overlay.setPointerCapture(event.pointerId); } catch { /* ignore */ }
-  });
-  overlay.addEventListener("pointermove", (event) => {
-    if (!last) return;
-    const x = Math.min(last.x, event.clientX);
-    const y = Math.min(last.y, event.clientY);
-    const w = Math.abs(event.clientX - last.x);
-    const h = Math.abs(event.clientY - last.y);
-    if (w + h > 2) {
-      const stroke = { x, y, w: Math.max(w, 12), h: Math.max(h, 12) };
-      strokes.push(stroke);
-      const local = toLocal({ clientX: x, clientY: y });
-      const div = document.createElement("div");
-      div.className = "paint-stroke";
-      div.style.left = `${local.x}px`;
-      div.style.top = `${local.y}px`;
-      div.style.width = `${stroke.w}px`;
-      div.style.height = `${stroke.h}px`;
-      overlay.append(div);
+    if (ctx2d) {
+      ctx2d.beginPath();
+      ctx2d.arc(points[0].x, points[0].y, BRUSH, 0, Math.PI * 2);
+      ctx2d.fillStyle = "rgba(250, 204, 21, .55)";
+      ctx2d.fill();
     }
-    last = { x: event.clientX, y: event.clientY };
   });
+
+  overlay.addEventListener("pointermove", (event) => {
+    if (!drawing) return;
+    const prev = points[points.length - 1];
+    const next = localPoint(event);
+    if (Math.hypot(next.x - prev.x, next.y - prev.y) < 2) return;
+    points.push(next);
+    if (ctx2d) {
+      ctx2d.beginPath();
+      ctx2d.moveTo(prev.x, prev.y);
+      ctx2d.lineTo(next.x, next.y);
+      ctx2d.stroke();
+    }
+  });
+
   overlay.addEventListener("pointerup", (event) => {
-    if (!last) return;
-    last = null;
-    clearLive();
+    if (!drawing) return;
+    drawing = false;
+    const collected = points.map((point) => ({ x: point.x + overlay.getBoundingClientRect().left, y: point.y + overlay.getBoundingClientRect().top }));
+    clearCanvas();
     exitPaint();
-    if (!strokes.length) return;
+    if (!points.length) return;
     const spans = [];
     for (const span of document.querySelectorAll(".page .textLayer span, .ocr-block p")) {
       const host = span.closest(".page, .ocr-block");
@@ -1615,7 +1643,7 @@ function bindPaint() {
       const page = host?.dataset.page ? Number(host.dataset.page) : Number(span.closest(".page")?.dataset.page || 1);
       spans.push({ page, text, rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height } });
     }
-    const { text, hits } = collectPaintedText(spans, strokes);
+    const { text, hits } = collectPaintedText(spans, collected, { radius: BRUSH });
     if (!text) return toast("涂抹区域没有文字（纯图片/公式请改用「框选」）", 3000);
     renderPaintHighlights(hits);
     const page = hits[0]?.page || 1;

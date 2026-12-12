@@ -11,12 +11,43 @@ function intersectArea(a, b) {
  * strokes: [{x,y,w,h}]（client 坐标）
  * 返回 {text, hits:[{page,text,rect}]}，按页/行/列排序。
  */
-export function collectPaintedText(spans, strokes) {
+/** 笔刷圆是否扫过字符：圆与字形水平带的交叠够宽即算命中（容忍细横拖）。 */
+function brushed(span, points, radius) {
+  const { x, y, w, h } = span.rect;
+  if (w <= 0 || h <= 0) return false;
+  let coveredWidth = 0;
+  const hitXs = [];
+  for (const point of points || []) {
+    const ny = Math.max(y, Math.min(y + h, point.y));
+    const dy = point.y - ny;
+    if (Math.abs(dy) > radius) continue;
+    const halfWidth = Math.sqrt(Math.max(0, radius * radius - dy * dy));
+    const left = point.x - halfWidth;
+    const right = point.x + halfWidth;
+    if (right < x || left > x + w) continue;
+    hitXs.push([Math.max(x, left), Math.min(x + w, right)]);
+  }
+  if (!hitXs.length) return false;
+  hitXs.sort((a, b) => a[0] - b[0]);
+  let cursor = x;
+  for (const [left, right] of hitXs) {
+    if (right > cursor) {
+      coveredWidth += right - Math.max(left, cursor);
+      cursor = right;
+    }
+    if (coveredWidth >= 0.45 * w) return true;
+  }
+  return coveredWidth >= 0.45 * w;
+}
+
+export function collectPaintedText(spans, points, { radius = 10, rects = [] } = {}) {
   const hits = [];
   for (const span of spans || []) {
     const area = span.rect.w * span.rect.h;
     if (area <= 0) continue;
-    const covered = (strokes || []).some((stroke) => intersectArea(span.rect, stroke) > 0.25 * area);
+    const covered = (points || []).length
+      ? brushed(span, points, radius)
+      : (rects || []).some((stroke) => intersectArea(span.rect, stroke) > 0.25 * area);
     if (covered) hits.push(span);
   }
   hits.sort((a, b) => (a.page - b.page) || (a.rect.y - b.rect.y) || (a.rect.x - b.rect.x));

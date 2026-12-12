@@ -35,19 +35,26 @@ function brushed(span, points, radius) {
       coveredWidth += right - Math.max(left, cursor);
       cursor = right;
     }
-    if (coveredWidth >= 0.45 * w) return true;
   }
-  return coveredWidth >= 0.45 * w;
+  // 阈值取「45% 字宽」与「约 3 个字宽」的较小值：长 span（整行一个 span）也能被涂中
+  const threshold = Math.min(0.45 * w, Math.max(12, h * 2.4));
+  return coveredWidth >= threshold;
 }
 
 export function collectPaintedText(spans, points, { radius = 10, rects = [] } = {}) {
+  const hitStrokeRects = (rects || []).length
+    ? rects
+    : (points || []).map((point) => ({ x: point.x - radius, y: point.y - radius, w: radius * 2, h: radius * 2 }));
   const hits = [];
   for (const span of spans || []) {
     const area = span.rect.w * span.rect.h;
     if (area <= 0) continue;
-    const covered = (points || []).length
-      ? brushed(span, points, radius)
-      : (rects || []).some((stroke) => intersectArea(span.rect, stroke) > 0.25 * area);
+    let covered = (points || []).length ? brushed(span, points, radius) : false;
+    if (!covered) {
+      // 旋转/竖排文字：水平带判定失效，退回几何相交比例
+      const inter = hitStrokeRects.reduce((sum, stroke) => sum + intersectArea(span.rect, stroke), 0);
+      covered = inter > 0.25 * area;
+    }
     if (covered) hits.push(span);
   }
   hits.sort((a, b) => (a.page - b.page) || (a.rect.y - b.rect.y) || (a.rect.x - b.rect.x));

@@ -8,12 +8,14 @@ import { OVERVIEW_TASKS, ocrMessages, ocrTextToParagraphs, overviewMessages, qaM
 import { buildIndex, searchIndex } from "../core/bm25.js";
 import { bilingualMarkdown, translationFilename, vocabCsv } from "../core/export.js";
 import { buildDocModel, refreshDocParagraphs, researchParagraphs } from "../core/paragraphs.js";
-import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, isVisionReady, normalizeSettings, visionTarget, withPreset } from "../core/settings.js";
+import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, isVisionReady, normalizeSettings, parseEngineActive, visionTarget, volcReady, withPreset } from "../core/settings.js";
 import { presetById } from "../core/provider.js";
 import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
 import { createRichRenderer } from "../core/math.js";
 import { collectPaintedText } from "../core/paint.js";
+import { volcParse } from "../core/volc-parse.js";
+import { mergeMarkdownModel } from "../core/md-model.js";
 import { sanitizeSvg, htmlSandboxDoc } from "../core/sanitize.js";
 import { PAPER_TOOLS, toolLoop } from "../core/tools.js";
 import { effectiveKind } from "../core/provider.js";
@@ -356,6 +358,9 @@ function fillSettings() {
   $("temperatureInput").value = String(settings.temperature);
   $("maxTokensInput").value = String(settings.maxTokens);
   $("autoContinue").checked = settings.autoContinue !== false;
+  $("parseEngine").value = settings.parseEngine || "auto";
+  $("volcApiKey").value = settings.volcApiKey || "";
+  $("volcBaseUrl").value = settings.volcBaseUrl || "";
   $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
   $("embedEnabled").checked = settings.embedEnabled;
@@ -392,6 +397,9 @@ async function saveSettings({ silent = false } = {}) {
     temperature: Number($("temperatureInput").value),
     maxTokens: Number($("maxTokensInput").value),
     autoContinue: $("autoContinue").checked,
+    parseEngine: $("parseEngine").value,
+    volcApiKey: $("volcApiKey").value,
+    volcBaseUrl: $("volcBaseUrl").value,
     autoOpenPdf: $("autoOpenPdf").checked,
     targetLang: $("targetLangSelect").value,
     embedEnabled: $("embedEnabled").checked,
@@ -497,7 +505,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true, sou
   showDocument(true);
   $("pages").innerHTML = "";
   try {
-    const model = await state.viewer.open(bytes, { fileName });
+    let model = await state.viewer.open(bytes, { fileName });
     if (!model) return;
     resetPanels();
     state.model = model;
@@ -506,6 +514,10 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true, sou
     $("docTitle").title = state.docTitle;
     // 历史/最近关闭标签/标签页标题显示论文名，而不是扩展名
     document.title = `${state.docTitle} · AI 论文阅读助手`;
+    if (parseEngineActive(state.settings)) {
+      model = await enhanceWithVolc(bytes, model);
+    }
+    state.model = model;
     state.retriever = buildRetriever(model);
     setCurrentDoc(state.docId);
     putModel(state.docId, model).catch(() => {});
@@ -724,17 +736,23 @@ function runSelection(action, payload) {
   state.ctx = { kind: payload.kind || "selection", action, ...payload };
   hideToolbar();
   activateTab("understand");
-  const title = payload.text.length > 60 ? `${payload.text.slice(0, 60)}…` : payload.text;
-  showContextCard({ kind: payload.kind || "selection", title, page: payload.page, section: payload.section, sentence: payload.paragraph?.slice(0, 220) });
-  setChips([
-    { label: "翻译", onClick: () => askSelection("translate") },
-    { label: "解释", onClick: () => askSelection("explain") },
-    { label: "大白话", onClick: () => askSelection("simplify") },
-    { label: "拆公式", onClick: () => askSelection("formula") },
-    { label: "审稿视角", onClick: () => askSelection("critique") },
-    { label: "追问", onClick: () => focusFollowup() }
-  ]);
-  $("followupForm").hidden = false;
+  const isPaint = payload.kind === "paint";
+  const title = isPaint ? "涂抹翻译" : (payload.text.length > 60 ? `${payload.text.slice(0, 60)}…` : payload.text);
+  showContextCard({ kind: payload.kind || "selection", title, page: payload.page, section: payload.section, sentence: isPaint ? "" : payload.paragraph?.slice(0, 220) });
+  if (isPaint) {
+    setChips([]);
+    $("followupForm").hidden = true;
+  } else {
+    setChips([
+      { label: "翻译", onClick: () => askSelection("translate") },
+      { label: "解释", onClick: () => askSelection("explain") },
+      { label: "大白话", onClick: () => askSelection("simplify") },
+      { label: "拆公式", onClick: () => askSelection("formula") },
+      { label: "审稿视角", onClick: () => askSelection("critique") },
+      { label: "追问", onClick: () => focusFollowup() }
+    ]);
+    $("followupForm").hidden = false;
+  }
   if (!isChatReady(state.settings)) return showModelHint($("understandAnswer"));
   askSelection(action);
 }
@@ -751,7 +769,8 @@ function askSelection(action) {
     paper: paperMeta(),
     page: ctx.page,
     section: ctx.section,
-    paragraph: ctx.paragraph
+    paragraph: ctx.paragraph,
+    pure: ctx.kind === "paint" && action === "translate"
   });
   streamInto($("understandAnswer"), messages, { onFinish: (text) => { state.lastUnderstand = text; } });
 }
@@ -1466,6 +1485,32 @@ function exitCrop() {
   $("cropOverlay").hidden = true;
   $("cropRect").hidden = true;
   state.cropMode = false;
+}
+
+/** 火山内容理解增强：markdown 顺序/章节/公式 + 页码回填；缓存按 docId。 */
+async function enhanceWithVolc(bytes, model) {
+  const cacheKey = `volc:${state.docId}`;
+  let md = await getTranslation(cacheKey).catch(() => "");
+  if (!md) {
+    try {
+      md = await volcParse(bytes, {
+        baseUrl: state.settings.volcBaseUrl,
+        apiKey: state.settings.volcApiKey,
+        fileName: state.docTitle || "paper.pdf",
+        onStatus: (status) => { $("docTitle").textContent = status; }
+      });
+      await putTranslation(cacheKey, md);
+    } catch (error) {
+      $("docTitle").textContent = state.docTitle;
+      toast(`火山解析失败，回退本地解析：${error.message}`, 4000);
+      return model;
+    }
+  }
+  const merged = mergeMarkdownModel(model, md);
+  $("docTitle").textContent = merged.title || state.docTitle;
+  $("docTitle").title = merged.title || state.docTitle;
+  toast("已用火山内容理解增强解析（顺序/章节/公式）", 2500);
+  return merged;
 }
 
 /* ---------------- 涂抹翻译 ---------------- */

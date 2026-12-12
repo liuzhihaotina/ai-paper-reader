@@ -259,6 +259,26 @@
               <label class="field"><span>未选目录时 IndexedDB 保留篇数（超出自动淘汰最旧）</span><input id="idbKeepInput" type="number" min="5" max="200" value="30"></label>
               <p class="muted small" id="fsStatus">未选择目录</p>
             </details>
+            <details class="advanced" open>
+              <summary>解析引擎（火山内容理解增强）</summary>
+              <label class="field">
+                <span>引擎</span>
+                <select id="parseEngine">
+                  <option value="auto">自动（有 key 用火山，否则本地）</option>
+                  <option value="volc">火山内容理解</option>
+                  <option value="local">仅本地 pdf.js</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>火山内容理解 API Key</span>
+                <input id="volcApiKey" type="password" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>Base URL</span>
+                <input id="volcBaseUrl" autocomplete="off">
+              </label>
+              <p class="muted small">火山解析提供正确阅读顺序/章节/公式文本；渲染、涂抹、页码仍用本地 pdf.js。产物按论文缓存。</p>
+            </details>
             <details class="advanced">
               <summary>Embedding 检索（可选）</summary>
               <p class="muted">不配置时用 BM25 关键词检索；配置后按向量相似度找段落，中文提问更稳。</p>

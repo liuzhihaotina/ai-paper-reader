@@ -712,10 +712,36 @@ async function main() {
   await page.waitForFunction(() => document.querySelector("#understandAnswer").textContent.trim().length > 5, { timeout: 30000 });
   const kindLabel = await page.$eval("#ctxKind", (n) => n.textContent);
   if (kindLabel !== "涂抹") throw new Error(`上下文类型不对：${kindLabel}`);
+  const paintUi = await page.evaluate(() => ({
+    chips: document.querySelectorAll("#ctxActions .chip").length,
+    followupHidden: document.querySelector("#followupForm").hidden,
+    sentenceHidden: document.querySelector("#ctxSentence").hidden
+  }));
+  if (paintUi.chips !== 0 || !paintUi.followupHidden || !paintUi.sentenceHidden) throw new Error(`涂抹侧边栏不够简洁：${JSON.stringify(paintUi)}`);
   await page.click("#clearPaint");
   const hlLeft = await page.$$eval(".paint-hl", (n) => n.length);
   if (hlLeft !== 0) throw new Error("清除涂抹无效");
   log("涂抹翻译 + 清除通过");
+
+  // 4.23 火山内容理解增强解析
+  const volcPage = await browser.newPage();
+  await volcPage.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
+  await volcPage.evaluate(async (baseUrl) => {
+    await chrome.storage.local.clear();
+    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, embedEnabled: false, parseEngine: "volc", volcApiKey: "vk", volcBaseUrl: baseUrl } });
+  }, mock.baseUrl);
+  await volcPage.reload({ waitUntil: "domcontentloaded" });
+  await (await volcPage.$("#fileInput")).uploadFile(pdfPath);
+  await volcPage.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  await volcPage.waitForFunction(() => document.querySelectorAll("#scopeSelect option").length >= 4, { timeout: 30000 });
+  const volcOpts = await volcPage.$$eval("#scopeSelect option", (ns) => ns.map((n) => n.textContent));
+  if (!volcOpts.some((t) => /Abstract/.test(t)) || !volcOpts.some((t) => /Method/.test(t))) throw new Error(`火山章节未生效：${volcOpts.join("|")}`);
+  await volcPage.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, parseEngine: "local", volcApiKey: "" } });
+  });
+  await volcPage.close();
+  log("火山内容理解增强解析通过");
 
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();

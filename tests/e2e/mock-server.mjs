@@ -1,6 +1,7 @@
 /** 本地假模型服务：OpenAI 兼容 SSE，按 system prompt 返回不同内容，便于端到端断言。 */
 
 import http from "node:http";
+import { zipStore } from "../../src/core/zip.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -28,6 +29,45 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
       let body = {};
       try { body = JSON.parse(raw || "{}"); } catch { /* ignore */ }
       requests.push({ url: req.url, body });
+      if (req.url === "/files" && req.method === "POST") {
+        res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "file-mock-1" }));
+        return;
+      }
+      if (req.url === "/responses" && req.method === "POST") {
+        res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "resp-mock-1", status: "queued" }));
+        return;
+      }
+      if (req.url === "/responses/resp-mock-1") {
+        res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "resp-mock-1", status: "completed", output: [{ content: [{ type: "zip_url", zip_url: { url: `http://127.0.0.1:${req.socket.localPort}/parsed.zip` } }] }] }));
+        return;
+      }
+      if (req.url === "/parsed.zip") {
+        const md = [
+          "# Attention Is All You Need",
+          "",
+          "## Abstract",
+          "",
+          "We propose a new simple network architecture, the Transformer, based solely on attention mechanisms. The attention mechanism maps queries and keys to weighted values and removes recurrence from sequence modeling.",
+          "",
+          "## 1 Introduction",
+          "",
+          "Recurrent neural networks process sequences one step at a time. The attention mechanism lets the model look at every position in parallel, which improves translation quality and training speed.",
+          "",
+          "## 2 Method",
+          "",
+          "Scaled dot-product attention computes the dot product of queries and keys, divides by the square root of the dimension, and applies softmax to obtain weights over the values. Multi-head attention runs several attention layers in parallel.",
+          "",
+          "The model has no recurrence and no convolution, so it can be trained with much more parallelism than recurrent models.",
+          ""
+        ].join("\n");
+        const zip = zipStore({ "paper/paper_1.md": md });
+        res.writeHead(200, { ...cors(), "Content-Type": "application/zip" });
+        res.end(Buffer.from(zip));
+        return;
+      }
       if (req.url === "/ocr") {
         res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
         res.end(JSON.stringify({ regions: [

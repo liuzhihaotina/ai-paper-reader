@@ -25,6 +25,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   chatVisionFailed: false,
   fsAuto: true,
   fsIncludePdf: false,
+  parseEngine: "auto",
+  volcApiKey: "",
+  volcBaseUrl: "https://api.vikingdb.cn-beijing.volces.com/understanding-api/api/v3",
   autoContinue: true,
   fsPrimary: false,
   idbKeep: 30,
@@ -59,6 +62,8 @@ export function normalizeSettings(raw) {
   merged.fsAuto = merged.fsAuto !== false;
   merged.fsIncludePdf = merged.fsIncludePdf === true;
   merged.autoContinue = merged.autoContinue !== false;
+  merged.parseEngine = ["auto", "local", "volc"].includes(merged.parseEngine) ? merged.parseEngine : "auto";
+  merged.volcBaseUrl = String(merged.volcBaseUrl || "").trim();
   merged.fsPrimary = merged.fsPrimary === true;
   merged.idbKeep = Math.min(200, Math.max(5, Number(merged.idbKeep) || 30));
   merged.autoOpenPdf = merged.autoOpenPdf === true;
@@ -99,6 +104,18 @@ export function visionTarget(settings) {
   if (value.chatCanSee && chat) return chat;
   if (value.chatVisionFailed) return custom;
   return chat || custom;
+}
+
+export function volcReady(settings) {
+  const value = normalizeSettings(settings);
+  return Boolean(value.volcApiKey && value.volcBaseUrl);
+}
+
+export function parseEngineActive(settings) {
+  const value = normalizeSettings(settings);
+  if (value.parseEngine === "local") return false;
+  if (value.parseEngine === "volc") return volcReady(value);
+  return volcReady(value); // auto
 }
 
 export function isVisionReady(settings) {

@@ -60,9 +60,11 @@ const SELECTION_TASKS = {
   critique: "以审稿人视角分析这段：它想证明什么、证据是否充分、可能的替代解释或局限是什么。"
 };
 
-export function selectionMessages({ action = "explain", text, paper, page, section, paragraph }) {
+export function selectionMessages({ action = "explain", text, paper, page, section, paragraph, pure = false }) {
   const task = SELECTION_TASKS[action] || SELECTION_TASKS.explain;
-  const system = `${READER_ROLE}
+  const system = pure
+    ? "你是翻译器。只输出给定文本的中文译文：逐句对应、准确通顺；公式/变量/引用编号保留原样。禁止任何标题、页码、前言、解释、总结或 Markdown 标题。"
+    : `${READER_ROLE}
 ${task}
 输出 Markdown，简洁分段，不要复述整段原文。${RICH_HINT}`;
   const context = [paperHeader(paper), `位置：第 ${page || "?"} 页${section ? ` · ${section}` : ""}`]

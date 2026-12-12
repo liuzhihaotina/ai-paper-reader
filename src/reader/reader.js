@@ -1523,6 +1523,34 @@ async function enhanceWithVolc(bytes, model) {
 
 /* ---------------- 涂抹翻译 ---------------- */
 
+const PAINT_BRUSH = 12;
+const paintLayer = { canvas: null, ctx: null };
+
+function ensurePaintCanvas() {
+  const overlay = $("paintOverlay");
+  let canvas = overlay.querySelector("canvas.paint-canvas");
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.className = "paint-canvas";
+    overlay.append(canvas);
+  }
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(overlay.clientWidth * dpr);
+  canvas.height = Math.floor(overlay.clientHeight * dpr);
+  canvas.style.width = `${overlay.clientWidth}px`;
+  canvas.style.height = `${overlay.clientHeight}px`;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  ctx.strokeStyle = "rgba(250, 204, 21, .55)";
+  ctx.fillStyle = "rgba(250, 204, 21, .55)";
+  ctx.lineWidth = PAINT_BRUSH * 2;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  paintLayer.canvas = canvas;
+  paintLayer.ctx = ctx;
+  return ctx;
+}
+
 function enterPaint() {
   if (!state.viewer?.pdf) return toast("先打开一篇论文");
   const box = $("pdfPane").getBoundingClientRect();
@@ -1534,7 +1562,7 @@ function enterPaint() {
   overlay.hidden = false;
   state.paintMode = true;
   $("paintBtn").classList.add("active");
-  overlay.querySelector(".paint-canvas")?.remove();
+  ensurePaintCanvas();
 }
 
 function exitPaint() {
@@ -1575,30 +1603,11 @@ function bindPaint() {
   const overlay = $("paintOverlay");
   let points = [];
   let drawing = false;
-  const BRUSH = 12;
-  const canvas = document.createElement("canvas");
-  canvas.className = "paint-canvas";
-  overlay.append(canvas);
-  let ctx2d = null;
-  let dpr = 1;
-
-  const sizeCanvas = () => {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(overlay.clientWidth * dpr);
-    canvas.height = Math.floor(overlay.clientHeight * dpr);
-    canvas.style.width = `${overlay.clientWidth}px`;
-    canvas.style.height = `${overlay.clientHeight}px`;
-    ctx2d = canvas.getContext("2d");
-    ctx2d.scale(dpr, dpr);
-    ctx2d.strokeStyle = "rgba(250, 204, 21, .55)";
-    ctx2d.lineWidth = BRUSH * 2;
-    ctx2d.lineCap = "round";
-    ctx2d.lineJoin = "round";
-  };
 
   const clearCanvas = () => {
-    if (!ctx2d) return;
-    ctx2d.clearRect(0, 0, overlay.clientWidth, overlay.clientHeight);
+    const ctx = paintLayer.ctx;
+    if (!ctx) return;
+    ctx.clearRect(0, 0, overlay.clientWidth, overlay.clientHeight);
   };
 
   const localPoint = (event) => {
@@ -1608,30 +1617,28 @@ function bindPaint() {
 
   overlay.addEventListener("pointerdown", (event) => {
     event.preventDefault();
-    if (!ctx2d) sizeCanvas();
+    const ctx = paintLayer.ctx || ensurePaintCanvas();
     clearCanvas();
     points = [localPoint(event)];
     drawing = true;
     try { overlay.setPointerCapture(event.pointerId); } catch { /* ignore */ }
-    if (ctx2d) {
-      ctx2d.beginPath();
-      ctx2d.arc(points[0].x, points[0].y, BRUSH, 0, Math.PI * 2);
-      ctx2d.fillStyle = "rgba(250, 204, 21, .55)";
-      ctx2d.fill();
-    }
+    ctx.beginPath();
+    ctx.arc(points[0].x, points[0].y, PAINT_BRUSH, 0, Math.PI * 2);
+    ctx.fill();
   });
 
   overlay.addEventListener("pointermove", (event) => {
     if (!drawing) return;
+    const ctx = paintLayer.ctx;
     const prev = points[points.length - 1];
     const next = localPoint(event);
     if (Math.hypot(next.x - prev.x, next.y - prev.y) < 2) return;
     points.push(next);
-    if (ctx2d) {
-      ctx2d.beginPath();
-      ctx2d.moveTo(prev.x, prev.y);
-      ctx2d.lineTo(next.x, next.y);
-      ctx2d.stroke();
+    if (ctx) {
+      ctx.beginPath();
+      ctx.moveTo(prev.x, prev.y);
+      ctx.lineTo(next.x, next.y);
+      ctx.stroke();
     }
   });
 
@@ -1651,7 +1658,7 @@ function bindPaint() {
       const page = host?.dataset.page ? Number(host.dataset.page) : Number(span.closest(".page")?.dataset.page || 1);
       spans.push({ page, text, rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height } });
     }
-    const { text, hits } = collectPaintedText(spans, collected, { radius: BRUSH });
+    const { text, hits } = collectPaintedText(spans, collected, { radius: PAINT_BRUSH });
     if (!text) return toast("涂抹区域没有文字（纯图片/公式请改用「框选」）", 3000);
     renderPaintHighlights(hits);
     const page = hits[0]?.page || 1;

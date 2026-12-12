@@ -605,7 +605,9 @@ async function main() {
   await page.mouse.down();
   await page.mouse.move(paneBox9.x + 300, paneBox9.y + 260, { steps: 6 });
   await page.mouse.up();
-  await page.waitForSelector("#understandAnswer .trunc-note [data-cont]", { timeout: 30000 });
+  await page.waitForSelector("#understandAnswer .trunc-note [data-cont]", { timeout: 60000 });
+  const autoRounds = mock.requests.filter((r) => (r.body.messages || []).some((m) => m.role === "user" && /接着输出剩余内容/.test(String(m.content)))).length;
+  if (autoRounds < 3) throw new Error(`自动续写轮数不足：${autoRounds}`);
   mock.setTruncate(false);
   await page.click("#understandAnswer .trunc-note [data-cont]");
   await page.waitForFunction(() => document.querySelector("#understandAnswer svg.apr-svg"), { timeout: 30000 });
@@ -613,6 +615,8 @@ async function main() {
   if (noteGone) throw new Error("继续后截断提示未移除");
   const kept = await page.$eval("#understandAnswer", (n) => n.textContent.includes("图在证明什么"));
   if (!kept) throw new Error("继续生成清掉了前文");
+  const tableOk = await page.$$eval("#understandAnswer table td", (n) => n.length);
+  if (tableOk < 2) throw new Error("跨截断的表格没有正确渲染");
   log("截断检测 + 继续生成通过");
 
   // 4.18 放开上限自动探顶：0 → 32000 起折半到模型上限并记住

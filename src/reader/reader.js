@@ -49,6 +49,7 @@ const state = {
   lastMsgs: new WeakMap(),
   lastOpts: new WeakMap(),
   lastText: new WeakMap(),
+  autoRounds: new WeakMap(),
   scannedPages: [],
   ocrBusy: false,
   ocrCancel: false,
@@ -96,7 +97,7 @@ function paperMeta() {
 
 /* ---------------- 流式渲染 ---------------- */
 
-async function streamInto(container, messages, { onFinish, model, target, prefixHtml = "" } = {}) {
+async function streamInto(container, messages, { onFinish, model, target, baseText = "", auto = false } = {}) {
   state.lastMsgs.set(container, messages);
   state.lastOpts.set(container, { onFinish, model, target, tools: null });
   let truncated = false;
@@ -106,13 +107,14 @@ async function streamInto(container, messages, { onFinish, model, target, prefix
   state.streams.set(container, controller);
 
   container.classList.add("streaming");
-  container.innerHTML = prefixHtml;
+  container.innerHTML = baseText ? renderRich(baseText) : "";
+  if (!auto) state.autoRounds.set(container, 0);
   toggleStopButtons();
   let buffer = "";
   let scheduled = false;
   const paint = () => {
     scheduled = false;
-    container.innerHTML = prefixHtml + renderRich(buffer);
+    container.innerHTML = renderRich(baseText + buffer);
   };
 
   try {
@@ -136,7 +138,7 @@ async function streamInto(container, messages, { onFinish, model, target, prefix
     });
     buffer = text || buffer;
     paint();
-    if (truncated) appendTruncation(container, buffer);
+    if (truncated) await maybeAutoContinue(container, truncated);
     if (!buffer.trim()) {
       container.innerHTML = `<p class="muted">模型没有返回内容。请检查模型名与 Base URL。</p>`;
       return "";
@@ -161,22 +163,19 @@ function appendTruncation(container, text) {
     `<div class="trunc-note">输出达到上限被截断。<button class="link-btn" data-cont="1">继续生成</button>（设置里可调高「最大输出」）</div>`);
 }
 
-async function continueGeneration(container) {
+async function continueGeneration(container, auto = false) {
   const messages = state.lastMsgs.get(container);
   const opts = state.lastOpts.get(container) || {};
   const oldText = state.lastText.get(container) || "";
   if (!messages) return;
-  // 保留已渲染内容：续写追加在其后，不清屏
-  const clone = container.cloneNode(true);
-  clone.querySelector(".trunc-note")?.remove();
-  const prefixHtml = clone.innerHTML;
   container.querySelector(".trunc-note")?.remove();
   const next = [...messages,
     { role: "assistant", content: oldText },
     { role: "user", content: "上一条回复被长度上限截断。从它最后一个字符处直接接着输出剩余内容：不要重复任何已输出文字，不要重新开头或复述，不要解释，直接续写。" }];
   const merged = {
     ...opts,
-    prefixHtml,
+    baseText: oldText,   // 原始文本合并后整体重渲染，跨表格/代码块截断也能正确渲染
+    auto,
     onFinish: (text) => {
       state.lastText.set(container, oldText + text);
       opts.onFinish?.(oldText + text);
@@ -186,26 +185,40 @@ async function continueGeneration(container) {
   else await streamInto(container, next, merged);
 }
 
+/** 截断后自动续写（默认开，最多 3 轮）；超限或关闭时才显示手动按钮。 */
+async function maybeAutoContinue(container, truncated) {
+  if (!truncated) return;
+  const rounds = state.autoRounds.get(container) || 0;
+  if (state.settings.autoContinue !== false && rounds < 3) {
+    state.autoRounds.set(container, rounds + 1);
+    container.insertAdjacentHTML("beforeend", `<p class="muted auto-note">输出达上限，自动续写（${rounds + 1}/3）…</p>`);
+    await continueGeneration(container, true);
+    return;
+  }
+  appendTruncation(container, state.lastText.get(container) || "");
+}
+
 function onStatusSafe(container, status) {
   container.innerHTML = `<p class="muted">${escapeHtml(status)}</p>`;
 }
 
 /** 带工具循环的富回答：模型可 read_paper / fetch_url；无工具时退回流式。 */
-async function runRich(container, messages, { target, tools, onFinish, prefixHtml = "" } = {}) {
+async function runRich(container, messages, { target, tools, onFinish, baseText = "", auto = false } = {}) {
   state.lastMsgs.set(container, messages);
   state.lastOpts.set(container, { target, tools, onFinish });
-  if (!tools) return streamInto(container, messages, { target, onFinish, prefixHtml });
+  if (!tools) return streamInto(container, messages, { target, onFinish, baseText, auto });
   state.streams.get(container)?.abort();
   const controller = new AbortController();
   state.streams.set(container, controller);
   container.classList.add("streaming");
+  if (!auto) state.autoRounds.set(container, 0);
   toggleStopButtons();
   try {
     let result = await toolLoop({
       client: state.client, messages, tools,
       model: state.model, retriever: state.retriever, target,
       signal: controller.signal,
-      onStatus: (status) => { container.innerHTML = prefixHtml + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
+      onStatus: (status) => { container.innerHTML = (baseText ? renderRich(baseText) : "") + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
     });
     // 工具被降级（模型不吃 tools+图片）：先无工具看图转写，再带工具以文本查全文
     if (result.toolsDropped && target === "vision" && state.ctx?.image) {
@@ -224,13 +237,13 @@ async function runRich(container, messages, { target, tools, onFinish, prefixHtm
         client: state.client, messages: textOnly, tools,
         model: state.model, retriever: state.retriever, target,
         signal: controller.signal,
-        onStatus: (status) => { container.innerHTML = prefixHtml + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
+        onStatus: (status) => { container.innerHTML = (baseText ? renderRich(baseText) : "") + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
       });
     }
     const text = result.text;
-    container.innerHTML = prefixHtml + (text ? renderRich(text) : `<p class="muted">模型没有返回内容。</p>`);
-    if (result.truncated) appendTruncation(container, text);
-    state.lastText.set(container, text);
+    container.innerHTML = renderRich(baseText + text) || `<p class="muted">模型没有返回内容。</p>`;
+    state.lastText.set(container, baseText + text);
+    if (result.truncated) await maybeAutoContinue(container, true);
     onFinish?.(text);
     return text;
   } catch (error) {
@@ -316,6 +329,7 @@ function fillSettings() {
   $("idbKeepInput").value = String(settings.idbKeep || 30);
   $("temperatureInput").value = String(settings.temperature);
   $("maxTokensInput").value = String(settings.maxTokens);
+  $("autoContinue").checked = settings.autoContinue !== false;
   $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
   $("embedEnabled").checked = settings.embedEnabled;
@@ -351,6 +365,7 @@ async function saveSettings({ silent = false } = {}) {
     idbKeep: Number($("idbKeepInput").value),
     temperature: Number($("temperatureInput").value),
     maxTokens: Number($("maxTokensInput").value),
+    autoContinue: $("autoContinue").checked,
     autoOpenPdf: $("autoOpenPdf").checked,
     targetLang: $("targetLangSelect").value,
     embedEnabled: $("embedEnabled").checked,

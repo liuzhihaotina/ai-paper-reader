@@ -33,6 +33,7 @@
 | 视觉接口独立 Base URL/Key/协议 | ✅ | E2E+真机 | 留空回落聊天配置；跨厂商真机验证 |
 | 识图能力自动探测 + 主动回落 | ✅ | E2E+真机 | 16x16 红图探测；结论写回设置不再重复探测；真机三路径：DeepSeek 能识图直用 / coder-flash 拒答回落 / qwen-long 400 回落 |
 | 输出截断检测+继续+上限可调 | ✅ | E2E+真机 | 默认 8192；finish_reason=length 检测→提示+继续(续写不重头)；真机 42 KaTeX 完整收尾 |
+| 截断自动续写+合并重渲染 | ✅ | E2E+真机 | 默认自动续写≤3轮；续写用原始文本合并整体重渲染(跨表格截断不坏)；真机 1024 上限强制截断→自动续出 51 KaTeX 完整答案 |
 | 上限放开自动探顶 | ✅ | E2E+真机 | maxTokens=0 从 32000 折半探模型上限并记住(modelCaps)；真机 DeepSeek 探到 8192 完整输出 |
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
 | 框选讲图 + 图文并茂渲染 | ✅ | E2E+真机 | 解读动作默认(自动判图/公式/表格)；SVG 消毒内联、HTML 沙箱 iframe、表格/KaTeX；真机 Figure 5 与式(1) 均正常 |
@@ -61,6 +62,7 @@
 - 2026-12-11 浮条加 ✕；点空白改 pointerdown（b2d0671）；修复 [hidden] 被 display:flex 覆盖导致浮条关不掉（9597584）。
 - 2026-12-11 页码改输入框回车跳转，越界夹取（15a8674）。
 - 2026-12-11 目录抽屉 + PDF 链接注解层（内部跳页/外部新标签）；Kairos3.2 真机验证（18a2c83）。
+- 2026-12-12 自动续写+合并重渲染（用户"继续还是覆盖/跨表格坏/为何不自动化"）：根因续写结果替换容器且 HTML 前缀+新渲染无法跨 markdown 结构。改 baseText 原始文本合并后 renderRich 整体重渲染（流式期间也合并渲染）；maybeAutoContinue 默认开≤3 轮自动续写(autoContinue 设置可关)，超限才显示手动按钮；lastText 在续写前更新防旧值。E2E 断言自动3轮+手动继续后前文保留+跨截断表格 td≥2；真机 maxTokens=1024 强制截断→自动续出 51 KaTeX+1 表完整收尾无提示。62 单测+双模式全过。
 - 2026-12-12 上限放开（用户"完全放开如何"）：max_tokens 受模型自身最大输出制约(DeepSeek 8192 等)，写死大值会 400。maxTokens=0=放开：从 modelCaps 记住值或 32000 起，遇 max_tokens/maximum/exceed 400 折半重试，成功后 rememberCap 存 chrome.storage.local.modelCaps 复用。继续生成指令收紧为"从最后字符续写不重复不重开头"（非重头生成，但输入上下文重发计输入 token）。E2E mock maxCap=4096 断言折半探顶+记住；真机 DeepSeek caps={deepseek-chat:8192} 完整无截断。62 单测。
 - 2026-12-12 输出截断（用户"基线|best 像要生成表格但没生成"）：默认 max_tokens 4096 致富讲解 finish_reason=length 截断。修：默认 8192、设置可调 256-32000；SW 三家 finish_reason/stop_reason/MAX_TOKENS 检测→done.truncated；页面 appendTruncation 提示+「继续生成」按钮（带 assistant 已输出+继续指令重跑）；toolLoop 透传 truncated。E2E mock setTruncate 断言提示+继续后 SVG 出现；真机 DeepSeek 42 KaTeX+1 SVG+1 表完整收尾无截断。62 单测。另：SVG/HTML 按内容识别(a0acd92)修无语言代码块显示源码。
 - 2026-12-12 DeepSeek 完整适配（用户"我就要用deepseek"）：真凶=openai 分支序列化丢 tool_calls/tool_call_id→DeepSeek 422 missing tool_call_id(文案含 deserialize 触发旧翻协议→/v1/messages 550/404 连锁)。修：保留工具字段；彻底移除翻协议重试(错配已由 effectiveKind 按主机纠正)；400 带 tools 去 tools 降级+toolsDropped 两段式(先看图转写再带工具查全文)；interpret prompt 强制"裁切必 read_paper 补全"。真机 DeepSeek 解读自主 read_paper 读 p7/p8 补全式(1)，30 KaTeX+1 SVG。mock 加 tool_call_id 校验防回归。61 单测+E2E 双模式全过。

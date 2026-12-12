@@ -535,6 +535,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--warn); font-size: 12px;
 }
 .trunc-note .link-btn { color: var(--accent-ink); font-weight: 600; }
+.auto-note { color: var(--muted); font-size: 12px; margin-top: 8px; }
 
 .answer-tools { min-height: 0; }
 .answer-tools:has(.stop-btn[hidden]) { display: none; }

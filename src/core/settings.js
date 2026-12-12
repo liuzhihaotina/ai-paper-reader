@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   chatVisionFailed: false,
   fsAuto: true,
   fsIncludePdf: false,
+  autoContinue: true,
   fsPrimary: false,
   idbKeep: 30,
   ragTopK: 6
@@ -57,6 +58,7 @@ export function normalizeSettings(raw) {
   merged.chatVisionFailed = merged.chatVisionFailed === true;
   merged.fsAuto = merged.fsAuto !== false;
   merged.fsIncludePdf = merged.fsIncludePdf === true;
+  merged.autoContinue = merged.autoContinue !== false;
   merged.fsPrimary = merged.fsPrimary === true;
   merged.idbKeep = Math.min(200, Math.max(5, Number(merged.idbKeep) || 30));
   merged.autoOpenPdf = merged.autoOpenPdf === true;

@@ -23,6 +23,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   visionKind: "",
   chatCanSee: false,
   chatVisionFailed: false,
+  fsAuto: true,
+  fsIncludePdf: false,
   ragTopK: 6
 });
 
@@ -51,6 +53,8 @@ export function normalizeSettings(raw) {
   merged.visionKind = ["openai", "anthropic", "gemini"].includes(merged.visionKind) ? merged.visionKind : "";
   merged.chatCanSee = merged.chatCanSee === true;
   merged.chatVisionFailed = merged.chatVisionFailed === true;
+  merged.fsAuto = merged.fsAuto !== false;
+  merged.fsIncludePdf = merged.fsIncludePdf === true;
   merged.autoOpenPdf = merged.autoOpenPdf === true;
   return merged;
 }

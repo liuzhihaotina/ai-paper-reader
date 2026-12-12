@@ -7,13 +7,16 @@ import { translateBlocks } from "./translate.js";
 import { OVERVIEW_TASKS, ocrMessages, ocrTextToParagraphs, overviewMessages, qaMessages, selectionMessages, visionMessages, wordMessages } from "../core/context.js";
 import { buildIndex, searchIndex } from "../core/bm25.js";
 import { bilingualMarkdown, translationFilename, vocabCsv } from "../core/export.js";
-import { refreshDocParagraphs, researchParagraphs } from "../core/paragraphs.js";
+import { buildDocModel, refreshDocParagraphs, researchParagraphs } from "../core/paragraphs.js";
 import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, isVisionReady, normalizeSettings, visionTarget, withPreset } from "../core/settings.js";
 import { presetById } from "../core/provider.js";
 import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
 import { createRichRenderer } from "../core/math.js";
-import { addVocab, deleteChat, deleteDoc, getChat, getDoc, getTranslation, listDocs, listVocab, putChat, putDoc, putTranslation, removeVocab } from "../core/db.js";
+import { FsSync, indexEntry } from "./fs-sync.js";
+import { cacheKey } from "./translate.js";
+import { getDocument } from "../../vendor/pdfjs/pdf.min.mjs";
+import { addVocab, deleteChat, deleteDoc, getChat, getDoc, getFsHandle, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, putChat, putDoc, putOverview, putTranslation, removeVocab } from "../core/db.js";
 
 const $ = (id) => document.getElementById(id);
 const md = window.markdownit({ html: false, linkify: true, breaks: true });
@@ -36,6 +39,8 @@ const state = {
   transBlocks: [],
   outline: [],
   qaAnswerEl: null,
+  fs: null,
+  fsTimer: null,
   scannedPages: [],
   ocrBusy: false,
   ocrCancel: false,
@@ -186,6 +191,8 @@ function fillSettings() {
   $("visionKindSelect").value = settings.visionKind || "";
   $("visionBaseUrlInput").value = settings.visionBaseUrl;
   $("visionApiKeyInput").value = settings.visionApiKey;
+  $("fsAuto").checked = settings.fsAuto !== false;
+  $("fsIncludePdf").checked = settings.fsIncludePdf === true;
   $("temperatureInput").value = String(settings.temperature);
   $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
@@ -210,6 +217,8 @@ async function saveSettings() {
     visionKind: $("visionKindSelect").value,
     visionBaseUrl: $("visionBaseUrlInput").value,
     visionApiKey: $("visionApiKeyInput").value,
+    fsAuto: $("fsAuto").checked,
+    fsIncludePdf: $("fsIncludePdf").checked,
     temperature: Number($("temperatureInput").value),
     autoOpenPdf: $("autoOpenPdf").checked,
     targetLang: $("targetLangSelect").value,
@@ -337,6 +346,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
           bytes
         });
         await refreshRecent();
+        scheduleSync();
       } catch (error) {
         console.warn("保存论文失败", error);
         toast("原文未能存入本地库（空间不足？），本次仍可阅读");
@@ -575,6 +585,7 @@ async function saveWord() {
   });
   toast("已加入生词本");
   if (document.querySelector('.tab[data-tab="vocab"]').classList.contains("active")) refreshVocab();
+  scheduleSync();
 }
 
 function focusFollowup() {
@@ -665,6 +676,7 @@ function persistChat() {
     chunks: (turn.chunks || []).map((chunk) => ({ page: chunk.page, pageEnd: chunk.pageEnd, section: chunk.section, text: chunk.text }))
   }));
   putChat(state.docId, turns).catch((error) => console.warn("保存问答历史失败", error));
+  scheduleSync();
 }
 
 async function restoreChat(docId) {
@@ -762,7 +774,11 @@ async function runOverview(task, button) {
   $("transList").innerHTML = "";
   $("exportRow").hidden = true;
   const chunks = searchIndex(buildIndex(state.retriever?.chunks || []), spec.query, { limit: 8 });
-  await streamInto($("fullOutput"), overviewMessages({ task, paper: paperMeta(), chunks }));
+  await streamInto($("fullOutput"), overviewMessages({ task, paper: paperMeta(), chunks }), {
+    onFinish: (text) => {
+      putOverview(state.docId, task, text).then(scheduleSync).catch(() => {});
+    }
+  });
   document.querySelectorAll(".task").forEach((node) => node.classList.remove("running"));
 }
 
@@ -814,6 +830,7 @@ async function runTranslate() {
       onPartial: (partial) => {
         state.transBlocks = partial;
         renderTranslation(partial);
+        scheduleSync();
       }
     });
     state.transBlocks = result.blocks;
@@ -824,6 +841,7 @@ async function runTranslate() {
       : `完成 ${result.done} / ${result.total} 段`;
     $("exportRow").hidden = result.done === 0;
     $("cancelTrans").hidden = true;
+    scheduleSync();
   } catch (error) {
     $("transStatus").textContent = `翻译失败：${error.message}`;
   } finally {
@@ -1078,6 +1096,7 @@ function injectOcr(pageNo, text) {
     shell.insertAdjacentElement("afterend", block);
   }
   populateScope();
+  scheduleSync();
 }
 
 async function runOcr(pages) {
@@ -1293,6 +1312,129 @@ function askVision(action) {
   });
 }
 
+/* ---------------- 知识库目录镜像 ---------------- */
+
+async function refreshFsUi() {
+  const saved = await getFsHandle().catch(() => null);
+  $("fsStatus").textContent = state.fs.ready
+    ? `同步目录：${state.fs.name}${state.fs.lastError ? `（上次同步失败：${state.fs.lastError}）` : ""}`
+    : saved ? "已选目录但未授权，点「授权目录」" : "未选择目录（缓存仅在浏览器 IndexedDB）";
+  $("fsRegrant").hidden = state.fs.ready || !saved;
+  $("fsSyncAll").hidden = !state.fs.ready;
+  $("fsForget").hidden = !saved;
+}
+
+async function collectPaper(docId, model) {
+  const doc = await getDoc(docId);
+  if (!doc) return null;
+  const rows = await listTranslationsByDoc(docId);
+  const byKey = new Map(rows.map((row) => [row.key, row.text]));
+  const paragraphs = (model?.paragraphs || []).filter((p) => !p.heading);
+  const translations = paragraphs
+    .map((p) => ({
+      page: p.page,
+      section: p.section || "",
+      source: p.text,
+      translation: byKey.get(cacheKey({ docId, model: state.settings.model, lang: state.settings.targetLang, text: p.text })) || ""
+    }))
+    .filter((block) => block.translation);
+  for (const block of state.transBlocks || []) {
+    if (!translations.some((t) => t.source === block.text)) translations.push(block);
+  }
+  return {
+    doc,
+    model,
+    translations,
+    ocr: await listOcrByDoc(docId),
+    chats: await getChat(docId),
+    vocab: (await listVocab()).filter((item) => item.title === doc.title),
+    overviews: await getOverviews(docId),
+    includePdf: state.settings.fsIncludePdf === true
+  };
+}
+
+async function updateFsIndex() {
+  if (!state.fs.ready) return;
+  const docs = await listDocs();
+  const entries = [];
+  for (const doc of docs) {
+    entries.push(indexEntry(doc, {
+      translations: (await listTranslationsByDoc(doc.id)).length,
+      ocr: (await listOcrByDoc(doc.id)).length,
+      qa: (await getChat(doc.id)).length,
+      vocab: (await listVocab()).filter((item) => item.title === doc.title).length
+    }));
+  }
+  await state.fs.syncIndex(entries);
+}
+
+async function syncPaperNow(docId, model) {
+  if (!state.fs.ready) return;
+  const payload = await collectPaper(docId, model || (docId === state.docId ? state.model : null));
+  if (!payload?.model) return;
+  await state.fs.syncPaper(payload);
+  await updateFsIndex();
+  refreshFsUi();
+}
+
+function scheduleSync() {
+  if (!state.fs?.ready || state.settings.fsAuto === false || !state.docId) return;
+  clearTimeout(state.fsTimer);
+  state.fsTimer = setTimeout(() => {
+    syncPaperNow(state.docId).catch((error) => console.warn("同步失败", error));
+  }, 600);
+}
+
+async function syncAllPapers() {
+  if (!state.fs.ready) return toast("先选择知识库目录");
+  const docs = await listDocs();
+  if (!docs.length) return toast("还没有缓存的论文");
+  for (let i = 0; i < docs.length; i += 1) {
+    const doc = docs[i];
+    toast(`同步 ${i + 1}/${docs.length}：${doc.title}`, 2000);
+    let model = doc.id === state.docId ? state.model : null;
+    if (!model && doc.bytes) {
+      const pdf = await getDocument({ data: doc.bytes.slice(0) }).promise;
+      const inputs = [];
+      for (let n = 1; n <= pdf.numPages; n += 1) {
+        const page = await pdf.getPage(n);
+        const viewport = page.getViewport({ scale: 1 });
+        const textContent = await page.getTextContent();
+        inputs.push({ page: n, items: textContent.items, pageWidth: viewport.width, pageHeight: viewport.height });
+      }
+      model = buildDocModel(inputs, { fileName: doc.fileName || doc.title });
+      model.title = doc.title;
+      await pdf.destroy();
+    }
+    await syncPaperNow(doc.id, model);
+  }
+  toast(`知识库同步完成：${docs.length} 篇 → ${state.fs.name}`);
+}
+
+function bindFs() {
+  $("fsPick").addEventListener("click", async () => {
+    try {
+      await state.fs.pick();
+      await refreshFsUi();
+      toast(`已选择目录：${state.fs.name}`);
+      scheduleSync();
+    } catch (error) {
+      if (error?.name !== "AbortError") toast(`选择目录失败：${error.message}`);
+    }
+  });
+  $("fsRegrant").addEventListener("click", async () => {
+    const name = await state.fs.regrant();
+    await refreshFsUi();
+    if (name) { toast("已授权"); scheduleSync(); }
+  });
+  $("fsForget").addEventListener("click", async () => {
+    await state.fs.forget();
+    await refreshFsUi();
+    toast("已取消知识库目录（浏览器缓存保留）");
+  });
+  $("fsSyncAll").addEventListener("click", () => syncAllPapers().catch((error) => toast(`同步失败：${error.message}`)));
+}
+
 function bindSplitter() {
   const splitter = $("splitter");
   const saved = Number(localStorage.getItem("apr-side-width"));
@@ -1388,6 +1530,20 @@ function bindZoom() {
 
 async function init() {
   await loadSettings();
+  state.fs = new FsSync();
+  await state.fs.restore().catch(() => {});
+  await refreshFsUi();
+  // 句柄权限不跨会话保留：本会话第一次用户手势时自动弹授权，避免手动找按钮
+  const autoRegrant = async () => {
+    document.removeEventListener("pointerdown", autoRegrant, true);
+    if (state.fs.ready) return;
+    const saved = await getFsHandle().catch(() => null);
+    if (!saved) return;
+    const name = await state.fs.regrant().catch(() => "");
+    await refreshFsUi();
+    if (name) scheduleSync();
+  };
+  document.addEventListener("pointerdown", autoRegrant, true);
   bindSettings();
   bindToolbar();
   bindSplitter();
@@ -1400,6 +1556,7 @@ async function init() {
   bindOcr();
   bindScope();
   bindCrop();
+  bindFs();
   bindQa();
   bindFull();
   bindFollowup();

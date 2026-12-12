@@ -154,6 +154,10 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
 
 模型回答含 LaTeX 时原先显示源码。`core/math.js` 的 `createRichRenderer`：**先**把 `$$…$$ / $…$ / \[…\] / \(…\)` 抽成 `@@MATHn@@` 占位（代码围栏整段豁免），**再** markdown 渲染，**最后**回填 `katex.renderToString`。顺序关键：若先 markdown，`J_H` 的下划线会被当成斜体标记破坏 TeX。KaTeX 抛错降级 `<code>`。vendor KaTeX 0.18.7（MIT，woff2 字体）。
 
+## 8.9 知识库目录镜像（2026-12-12）
+
+扩展不能写任意磁盘路径，用 **File System Access API**：`showDirectoryPicker` 选一次目录，句柄存 IndexedDB `fs` store；`FsSync` 串行化写入，每篇 `slug(title)-docId8/` 子文件夹 + 根 `index.json`。文件清单由纯函数 `core/fs-cache.js` 生成（便于单测）。自动同步在 putDoc/翻译/OCR/问答/生词/全文理解后防抖触发；「全量同步」对未打开的论文用 pdf.js 重解析 bytes 再镜像。**权限不跨浏览器会话保留**：本会话首次用户手势自动 `requestPermission` 弹授权泡，无需手动找按钮。后端可注入（`window.__APR_FS_BACKEND__`）供 E2E 断言文件清单。浏览器 IndexedDB 仍是主存储，目录是镜像/知识库出口。
+
 ## 9. 风险与后续
 
 - 扫描版 PDF 无文字层：需要 OCR；当前会提示"无文字层"。

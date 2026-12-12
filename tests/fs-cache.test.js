@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildPaperFiles, indexEntry, paperDirName, paragraphsMd, qaMd, slugify } from "../src/core/fs-cache.js";
+
+test("目录命名：非法字符替换 + docId 后缀", () => {
+  assert.equal(slugify('A/B: C*?"<>| D'), "A-B-C-D");
+  assert.equal(paperDirName({ title: "Attention Is All You Need", id: "abcd1234efgh" }), "Attention-Is-All-You-Need-abcd1234");
+  assert.equal(paperDirName({ title: "", id: "x" }), "paper-x");
+});
+
+test("paragraphsMd 分页与章节", () => {
+  const md = paragraphsMd({ title: "T", paragraphs: [
+    { page: 1, heading: true, text: "Abstract" },
+    { page: 1, heading: false, section: "Abstract", text: "body one" },
+    { page: 2, heading: false, section: "Method", text: "body two" }
+  ] });
+  assert.match(md, /# T/);
+  assert.match(md, /## 第 1 页/);
+  assert.match(md, /### Abstract/);
+  assert.match(md, /## 第 2 页/);
+  assert.match(md, /章节：Method/);
+});
+
+test("qaMd 带引用页码", () => {
+  const md = qaMd([{ question: "q?", answer: "a.", chunks: [{ page: 3, section: "Method" }] }]);
+  assert.match(md, /## Q: q\?/);
+  assert.match(md, /引用: p\.3 Method/);
+});
+
+test("buildPaperFiles 按内容有无取舍 + 可选 PDF", () => {
+  const doc = { id: "d1", title: "T", bytes: new ArrayBuffer(4) };
+  const base = buildPaperFiles({ doc, model: { paragraphs: [] }, translations: [], ocr: [], chats: [], vocab: [], overviews: {} });
+  assert.deepEqual(base.map((f) => f.name), ["meta.json", "paragraphs.md"]);
+  const full = buildPaperFiles({
+    doc, model: { paragraphs: [] },
+    translations: [{ page: 1, source: "s", translation: "t" }],
+    ocr: [{ page: 2, text: "ocr" }],
+    chats: [{ question: "q", answer: "a", chunks: [] }],
+    vocab: [{ word: "w", meaning: "m" }],
+    overviews: { summary: "s" },
+    includePdf: true
+  });
+  assert.deepEqual(full.map((f) => f.name), ["meta.json", "paragraphs.md", "translations.md", "ocr.md", "qa.md", "vocab.md", "overview.md", "paper.pdf"]);
+  assert.equal(full.at(-1).binary, true);
+});
+
+test("indexEntry 带计数", () => {
+  const entry = indexEntry({ id: "d1", title: "T", pageCount: 3, createdAt: 1 }, { qa: 2 });
+  assert.equal(entry.dir, "T-d1");
+  assert.equal(entry.qa, 2);
+});

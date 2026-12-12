@@ -77,6 +77,20 @@ async function main() {
   log("extension id:", extensionId);
 
   const page = await browser.newPage();
+  await page.evaluateOnNewDocument(() => {
+    const store = {};
+    let index = null;
+    window.__APR_FS_BACKEND__ = {
+      supported: true,
+      ready: true,
+      name: "paper_cache",
+      pick: async () => "paper_cache",
+      restore: async () => "paper_cache",
+      writePaper: async (dir, files) => { store[dir] = files.map((f) => ({ name: f.name, content: typeof f.content === "string" ? f.content : "[binary]" })); },
+      writeIndex: async (entries) => { index = entries; },
+      dump: () => ({ store, index })
+    };
+  });
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("console", (message) => {
@@ -311,6 +325,18 @@ async function main() {
   const ocrQaBody = ocrQaRequest.body.messages.map((m) => m.content).join("\n");
   if (!/Scaled dot-product attention computes weights/.test(ocrQaBody)) throw new Error("OCR 文本没有进入检索上下文");
   log("扫描版 OCR + 检索问答通过（独立视觉接口）");
+
+  // 4.65 知识库镜像：目录/文件/索引
+  await new Promise((r) => setTimeout(r, 1200));
+  const fsDump = await page.evaluate(() => window.__APR_FS_BACKEND__.dump());
+  const dirs = Object.keys(fsDump.store);
+  if (!dirs.length) throw new Error("知识库没有写入任何论文目录");
+  const files = fsDump.store[dirs[0]].map((f) => f.name);
+  for (const need of ["meta.json", "paragraphs.md", "qa.md"]) {
+    if (!files.includes(need)) throw new Error(`知识库缺少 ${need}：${files.join(",")}`);
+  }
+  if (!fsDump.index?.length) throw new Error("index.json 没有条目");
+  log(`知识库镜像通过：${dirs.length} 目录 / ${files.join(",")}`);
 
   // 4.7 聊天模型本身识图：清空视觉模型 + 勾选 chatCanSee → 框选走聊天接口
   await page.evaluate(async () => {

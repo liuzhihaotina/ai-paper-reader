@@ -1,14 +1,16 @@
 /** IndexedDB：论文原文、译文缓存、向量、生词本。 */
 
 const DB_NAME = "ai-paper-reader";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export const STORES = {
   docs: "docs",
   translations: "translations",
   vectors: "vectors",
   vocab: "vocab",
-  chats: "chats"
+  chats: "chats",
+  fs: "fs",
+  overviews: "overviews"
 };
 
 let dbPromise = null;
@@ -36,6 +38,12 @@ export function openDb(factory = globalThis.indexedDB) {
       }
       if (!db.objectStoreNames.contains(STORES.chats)) {
         db.createObjectStore(STORES.chats, { keyPath: "docId" });
+      }
+      if (!db.objectStoreNames.contains(STORES.fs)) {
+        db.createObjectStore(STORES.fs, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(STORES.overviews)) {
+        db.createObjectStore(STORES.overviews, { keyPath: "docId" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -93,6 +101,23 @@ export async function putTranslation(key, text) {
   return tx(db, STORES.translations, "readwrite", (store) => store.put({ key, text, createdAt: Date.now() }));
 }
 
+/** 某篇论文的全部段落译文（含缓存命中）。 */
+export async function listTranslationsByDoc(docId) {
+  const db = await openDb();
+  const rows = await tx(db, STORES.translations, "readonly", (store) => store.getAll());
+  return (rows || []).filter((row) => String(row.key).startsWith(`t:${docId}:`));
+}
+
+/** 某篇论文的 OCR 转写，键格式 ocr:docId:page:hash。 */
+export async function listOcrByDoc(docId) {
+  const db = await openDb();
+  const rows = await tx(db, STORES.translations, "readonly", (store) => store.getAll());
+  return (rows || [])
+    .filter((row) => String(row.key).startsWith(`ocr:${docId}:`))
+    .map((row) => ({ page: Number(String(row.key).split(":")[2]) || 0, text: row.text }))
+    .sort((a, b) => a.page - b.page);
+}
+
 export async function getVector(key) {
   const db = await openDb();
   const row = await tx(db, STORES.vectors, "readonly", (store) => store.get(key));
@@ -137,6 +162,36 @@ export async function putChat(docId, turns) {
 export async function deleteChat(docId) {
   const db = await openDb();
   return tx(db, STORES.chats, "readwrite", (store) => store.delete(docId));
+}
+
+/** 知识库目录句柄（File System Access）持久化。 */
+export async function getFsHandle() {
+  const db = await openDb();
+  const row = await tx(db, STORES.fs, "readonly", (store) => store.get("root"));
+  return row?.handle || null;
+}
+
+export async function putFsHandle(handle) {
+  const db = await openDb();
+  return tx(db, STORES.fs, "readwrite", (store) => store.put({ id: "root", handle, savedAt: Date.now() }));
+}
+
+export async function clearFsHandle() {
+  const db = await openDb();
+  return tx(db, STORES.fs, "readwrite", (store) => store.delete("root"));
+}
+
+export async function getOverviews(docId) {
+  const db = await openDb();
+  const row = await tx(db, STORES.overviews, "readonly", (store) => store.get(docId));
+  return row?.tasks || {};
+}
+
+export async function putOverview(docId, task, text) {
+  const db = await openDb();
+  const row = await tx(db, STORES.overviews, "readonly", (store) => store.get(docId));
+  const tasks = { ...(row?.tasks || {}), [task]: text };
+  return tx(db, STORES.overviews, "readwrite", (store) => store.put({ docId, tasks, updatedAt: Date.now() }));
 }
 
 export function resetDbForTests() {

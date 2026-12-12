@@ -617,7 +617,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .paint-overlay {
   position: fixed; z-index: 70;
-  cursor: crosshair;
+  cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'><path d='M4 24l3-1 13-13-2-2L5 21l-1 3z' fill='%23f59e0b' stroke='%2378350f' stroke-width='1.2' stroke-linejoin='round'/><path d='M18 8l2 2 3-3-2-2-3 3z' fill='%23fbbf24' stroke='%2378350f' stroke-width='1.2' stroke-linejoin='round'/></svg>") 4 24, crosshair;
   background: rgba(250, 204, 21, .08);
   user-select: none;
   -webkit-user-select: none;

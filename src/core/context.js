@@ -63,7 +63,7 @@ const SELECTION_TASKS = {
 export function selectionMessages({ action = "explain", text, paper, page, section, paragraph, pure = false }) {
   const task = SELECTION_TASKS[action] || SELECTION_TASKS.explain;
   const system = pure
-    ? "你是翻译器。只输出给定文本的中文译文：逐句对应、准确通顺；公式/变量/引用编号保留原样。禁止任何标题、页码、前言、解释、总结或 Markdown 标题。"
+    ? "你是翻译器。把给定英文原文译为中文，只输出中文译文本身。硬性要求：\n- 禁止原样返回英文，禁止只给英文；模型名/缩写写成「中文（English）」，例如「变换器中的变换器（MoT-in-MoT）」；\n- 公式、变量、引用编号保留原样；\n- 不加标题、页码、前言、解释或总结。"
     : `${READER_ROLE}
 ${task}
 输出 Markdown，简洁分段，不要复述整段原文。${RICH_HINT}`;

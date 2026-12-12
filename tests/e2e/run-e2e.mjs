@@ -613,6 +613,26 @@ async function main() {
   if (noteGone) throw new Error("继续后截断提示未移除");
   log("截断检测 + 继续生成通过");
 
+  // 4.18 放开上限自动探顶：0 → 32000 起折半到模型上限并记住
+  await page.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, maxTokens: 0, kind: "openai", chatCanSee: true, chatVisionFailed: false, visionModel: "" } });
+  });
+  mock.setMaxCap(4096);
+  await page.click("#cropBtn");
+  const paneBox10 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox10.x + 100, paneBox10.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(paneBox10.x + 300, paneBox10.y + 260, { steps: 6 });
+  await page.mouse.up();
+  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
+  const capped = mock.requests.some((r) => r.body.max_tokens === 4096);
+  if (!capped) throw new Error("没有折半探到模型上限 4096");
+  const caps = await page.evaluate(async () => (await chrome.storage.local.get("modelCaps")).modelCaps);
+  if (caps?.["mock-model"] !== 4096) throw new Error(`上限未记住：${JSON.stringify(caps)}`);
+  mock.setMaxCap(0);
+  log("放开上限自动探顶 + 记住模型上限通过");
+
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();
   online.on("pageerror", (error) => pageErrors.push(`online: ${error.message}`));

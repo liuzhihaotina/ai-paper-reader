@@ -45,7 +45,7 @@ export function normalizeSettings(raw) {
   const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
   merged.temperature = clamp(Number(merged.temperature), 0, 1.5, DEFAULT_SETTINGS.temperature);
   merged.ragTopK = clamp(Number(merged.ragTopK), 2, 12, DEFAULT_SETTINGS.ragTopK);
-  merged.maxTokens = clamp(Number(merged.maxTokens), 256, 32000, DEFAULT_SETTINGS.maxTokens);
+  merged.maxTokens = clamp(Number(merged.maxTokens), 0, 32000, DEFAULT_SETTINGS.maxTokens); // 0 = 放开自动探顶
   merged.baseUrl = String(merged.baseUrl || "").trim();
   merged.model = String(merged.model || "").trim();
   merged.kind = ["openai", "anthropic", "gemini"].includes(merged.kind) ? merged.kind : "openai";

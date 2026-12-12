@@ -107,6 +107,9 @@ async function runChat(message, controller, port, retried = false) {
     }
     let tools = message.tools || undefined;
     let toolsDropped = false;
+    const caps = (await chrome.storage.local.get("modelCaps")).modelCaps || {};
+    let maxTokens = message.maxTokens || settings.maxTokens || 8192;
+    if (!maxTokens) maxTokens = caps[endpoint.model] || 32000; // 0 = 放开：从探顶值开始
     for (let attempt = 0; ; attempt += 1) {
     const request = buildChatRequest({
       kind: endpoint.kind,
@@ -117,7 +120,7 @@ async function runChat(message, controller, port, retried = false) {
       tools,
       stream: message.stream !== false,
       temperature: message.temperature ?? settings.temperature,
-      maxTokens: message.maxTokens || settings.maxTokens
+      maxTokens
     });
 
     const response = await fetch(request.url, {
@@ -140,6 +143,11 @@ async function runChat(message, controller, port, retried = false) {
         endpoint = backup;
         continue;
       }
+      // 超模型输出上限：折半重试并记住该模型上限
+      if (response.status === 400 && /max_tokens|maximum|exceed|too large/i.test(text) && maxTokens > 512) {
+        maxTokens = Math.floor(maxTokens / 2);
+        continue;
+      }
       // 模型不支持 tools+图片：去掉 tools 降级重试，并告知页面可做两段式补偿
       if (attempt < 2 && tools?.length && response.status === 400) {
         tools = undefined;
@@ -155,6 +163,7 @@ async function runChat(message, controller, port, retried = false) {
     if (!streaming) {
       const json = await response.json();
       const text = extractDelta(endpoint.kind, json);
+      rememberCap(endpoint.model, maxTokens);
       const toolCalls = extractToolCalls(endpoint.kind, json);
       const truncated = isTruncated(endpoint.kind, json);
       // 非流式（工具循环）同样处理拒答回落
@@ -216,6 +225,7 @@ async function runChat(message, controller, port, retried = false) {
       post(port, { type: "restart", id });
       continue;
     }
+    rememberCap(endpoint.model, maxTokens);
     post(port, { type: "done", id, text: full, truncated });
     return;
     }
@@ -239,6 +249,15 @@ async function runChat(message, controller, port, retried = false) {
  * 视觉路由：聊天模型先试；探测发现不会识图就回落单独视觉模型，并把结论写回设置。
  * 结论缓存后不再重复探测。
  */
+async function rememberCap(model, maxTokens) {
+  if (!model || !maxTokens) return;
+  const stored = await chrome.storage.local.get("modelCaps");
+  const caps = stored.modelCaps || {};
+  if (caps[model] === maxTokens) return;
+  caps[model] = maxTokens;
+  await chrome.storage.local.set({ modelCaps: caps });
+}
+
 function isTruncated(kind, json) {
   if (!json) return false;
   if (kind === "anthropic") return json.stop_reason === "max_tokens";

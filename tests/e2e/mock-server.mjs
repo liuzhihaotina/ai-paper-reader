@@ -13,6 +13,7 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
   let refuseVision = false;
   let rejectTools = false;
   let truncate = false;
+  let maxCap = 0;
   const server = http.createServer((req, res) => {
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors());
@@ -58,6 +59,11 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
       if (!req.url.includes("/chat/completions") && !req.url.includes("/v1/messages")) {
         res.writeHead(404, cors());
         res.end("not found");
+        return;
+      }
+      if (maxCap && (body.max_tokens || 0) > maxCap) {
+        res.writeHead(400, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: `max_tokens exceeds maximum ${maxCap}` } }));
         return;
       }
       const badTool = (body.messages || []).some((m) => m.role === "tool" && !m.tool_call_id);
@@ -125,6 +131,7 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
         setRefuseVision: (value) => { refuseVision = Boolean(value); },
         setRejectTools: (value) => { rejectTools = Boolean(value); },
         setTruncate: (value) => { truncate = Boolean(value); },
+        setMaxCap: (value) => { maxCap = Number(value) || 0; },
         close: () => new Promise((done) => server.close(done))
       });
     });

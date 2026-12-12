@@ -168,7 +168,7 @@ async function continueGeneration(container) {
   if (!messages) return;
   const next = [...messages,
     { role: "assistant", content: text },
-    { role: "user", content: "继续输出未完成的部分，从截断处接着写，不要重复已输出内容。" }];
+    { role: "user", content: "上一条回复被长度上限截断。从它最后一个字符处直接接着输出剩余内容：不要重复任何已输出文字，不要重新开头或复述，不要解释，直接续写。" }];
   container.querySelector(".trunc-note")?.remove();
   if (opts.tools) await runRich(container, next, opts);
   else await streamInto(container, next, opts);

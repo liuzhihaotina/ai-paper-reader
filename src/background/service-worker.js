@@ -3,7 +3,7 @@
  * 页面通过长连接 port 发消息，SW 把 SSE 增量原样回传，便于侧栏流式渲染。
  */
 
-import { buildChatRequest, buildHeaders, consumeSse, effectiveKind, embeddingUrl, extractDelta, extractError, extractEmbedding, extractToolCalls, flipKind, looksLikeShapeError, modalEmbeddingUrl } from "../core/provider.js";
+import { buildChatRequest, buildHeaders, consumeSse, effectiveKind, embeddingUrl, extractDelta, extractError, extractEmbedding, extractToolCalls, modalEmbeddingUrl } from "../core/provider.js";
 import { isPaperUrl } from "../core/url.js";
 import { DEFAULT_SETTINGS, normalizeSettings, visionCustom } from "../core/settings.js";
 import { looksLikeRefusal, looksLikeVisionError, probeMessages } from "../core/vision-probe.js";
@@ -106,6 +106,7 @@ async function runChat(message, controller, port, retried = false) {
       return;
     }
     let tools = message.tools || undefined;
+    let toolsDropped = false;
     for (let attempt = 0; ; attempt += 1) {
     const request = buildChatRequest({
       kind: endpoint.kind,
@@ -139,14 +140,10 @@ async function runChat(message, controller, port, retried = false) {
         endpoint = backup;
         continue;
       }
-      // 形状类报错（如 anthropic 图片块发到兼容接口 422）：换协议形状重试一次
-      if (attempt < 2 && looksLikeShapeError(text)) {
-        endpoint = { ...endpoint, kind: flipKind(endpoint.kind) };
-        continue;
-      }
-      // 模型不支持 tools+图片（如 DeepSeek 400）：去掉 tools 降级重试
+      // 模型不支持 tools+图片：去掉 tools 降级重试，并告知页面可做两段式补偿
       if (attempt < 2 && tools?.length && response.status === 400) {
         tools = undefined;
+        toolsDropped = true;
         continue;
       }
       const where = (() => { try { const u = new URL(request.url); return `${u.host}${u.pathname}`; } catch { return request.url; } })();
@@ -167,7 +164,7 @@ async function runChat(message, controller, port, retried = false) {
         endpoint = backupNonStream;
         continue;
       }
-      post(port, { type: "done", id, text: text || "", toolCalls });
+      post(port, { type: "done", id, text: text || "", toolCalls, toolsDropped });
       return;
     }
 

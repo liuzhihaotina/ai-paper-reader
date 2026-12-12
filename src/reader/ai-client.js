@@ -41,7 +41,7 @@ export class AiClient {
     if (message.type === "done") {
       this.pending.delete(message.id);
       entry.resolve(entry.raw
-        ? { text: message.text ?? entry.text, toolCalls: message.toolCalls || [] }
+        ? { text: message.text ?? entry.text, toolCalls: message.toolCalls || [], toolsDropped: Boolean(message.toolsDropped) }
         : (message.text ?? entry.text));
       return;
     }

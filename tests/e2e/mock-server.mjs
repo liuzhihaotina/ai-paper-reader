@@ -59,6 +59,12 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
         res.end("not found");
         return;
       }
+      const badTool = (body.messages || []).some((m) => m.role === "tool" && !m.tool_call_id);
+      if (badTool) {
+        res.writeHead(422, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Failed to deserialize: missing field `tool_call_id`" } }));
+        return;
+      }
       const hasToolResult = (body.messages || []).some((m) => m.role === "tool" ||
         (Array.isArray(m.content) && m.content.some((p) => p.type === "tool_result" || p.functionResponse)));
       if (body.tools?.length && !hasToolResult) {
@@ -132,7 +138,7 @@ function answerFor(body, { refuseVision = false } = {}) {
   if (system.includes("OCR 转写器")) {
     return "We propose the Transformer based solely on attention mechanisms.\n\nScaled dot-product attention computes weights over values.";
   }
-  if (hasImage && system.includes("框选")) {
+  if (system.includes("框选")) {
     return [
       "## 图在证明什么",
       "该图对比 scaled dot-product 注意力的权重分布，支撑缩放稳定训练的论点。",

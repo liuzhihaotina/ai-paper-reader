@@ -146,6 +146,10 @@ async function streamInto(container, messages, { onFinish, model, target } = {})
   }
 }
 
+function onStatusSafe(container, status) {
+  container.innerHTML = `<p class="muted">${escapeHtml(status)}</p>`;
+}
+
 /** 带工具循环的富回答：模型可 read_paper / fetch_url；无工具时退回流式。 */
 async function runRich(container, messages, { target, tools, onFinish } = {}) {
   if (!tools) return streamInto(container, messages, { target, onFinish });
@@ -155,12 +159,33 @@ async function runRich(container, messages, { target, tools, onFinish } = {}) {
   container.classList.add("streaming");
   toggleStopButtons();
   try {
-    const { text } = await toolLoop({
+    let result = await toolLoop({
       client: state.client, messages, tools,
       model: state.model, retriever: state.retriever, target,
       signal: controller.signal,
       onStatus: (status) => { container.innerHTML = status ? `<p class="muted">${escapeHtml(status)}</p>` : ""; }
     });
+    // 工具被降级（模型不吃 tools+图片）：先无工具看图转写，再带工具以文本查全文
+    if (result.toolsDropped && target === "vision" && state.ctx?.image) {
+      onStatusSafe(container, "AI 先读图，再查全文…");
+      const desc = await state.client.ask(visionMessages({
+        action: "interpret", image: state.ctx.image, paper: paperMeta(),
+        page: state.ctx.page, section: state.ctx.section, chunks: []
+      }), { target: "vision", maxTokens: 2000 });
+      const textOnly = messages.map((m) => ({
+        ...m,
+        content: Array.isArray(m.content)
+          ? m.content.map((part) => part.type === "image" ? { type: "text", text: `[框选区域转写]\n${desc}` } : part)
+          : m.content
+      }));
+      result = await toolLoop({
+        client: state.client, messages: textOnly, tools,
+        model: state.model, retriever: state.retriever, target,
+        signal: controller.signal,
+        onStatus: (status) => { container.innerHTML = status ? `<p class="muted">${escapeHtml(status)}</p>` : ""; }
+      });
+    }
+    const text = result.text;
     container.innerHTML = text ? renderRich(text) : `<p class="muted">模型没有返回内容。</p>`;
     onFinish?.(text);
     return text;

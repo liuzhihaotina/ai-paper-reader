@@ -490,13 +490,12 @@ async function main() {
   if (imagePart?.type !== "image_url") throw new Error("视觉请求仍是 anthropic 形状（会 422）");
   log("协议错配回归通过（image_url 形状）");
 
-  // 4.11 形状报错自愈：mock 只认 anthropic 形状 → 首发 openai 422 → 自动换形状重试成功
+  // 4.11 协议错配由 effectiveKind 纠正：kind=anthropic + 兼容主机 → 仍走 openai 形状
+  mock.setVision(true);
   await page.evaluate(async () => {
     const { settings } = await chrome.storage.local.get("settings");
-    await chrome.storage.local.set({ settings: { ...settings, kind: "openai", chatCanSee: true, chatVisionFailed: false, visionModel: "" } });
+    await chrome.storage.local.set({ settings: { ...settings, kind: "anthropic", chatCanSee: true, chatVisionFailed: false, visionModel: "" } });
   });
-  mock.setVision(true);
-  mock.setShape("anthropic");
   await page.click("#cropBtn");
   const paneBox6 = await (await page.$("#pdfPane")).boundingBox();
   await page.mouse.move(paneBox6.x + 100, paneBox6.y + 200);
@@ -504,8 +503,9 @@ async function main() {
   await page.mouse.move(paneBox6.x + 300, paneBox6.y + 260, { steps: 6 });
   await page.mouse.up();
   await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
-  mock.setShape("openai");
-  log("形状报错自动换协议重试通过");
+  const anthropicLeak = mock.requests.some((r) => r.url.includes("/v1/messages"));
+  if (anthropicLeak) throw new Error("anthropic 路径泄漏到兼容主机");
+  log("effectiveKind 纠正协议错配通过（无 /v1/messages 泄漏）");
 
   // 4.12 聊天 200 拒答 → 清屏回落视觉
   await page.evaluate(async ({ visionUrl }) => {

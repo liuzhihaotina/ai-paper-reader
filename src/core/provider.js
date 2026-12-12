@@ -183,7 +183,14 @@ export function buildChatBody({ kind, model, messages, stream = false, temperatu
   }
   const body = {
     model,
-    messages: list.map((m) => ({ role: m.role, content: normalizeContent("openai", m.content) })),
+    messages: list.map((m) => {
+      const out = { role: m.role, content: normalizeContent("openai", m.content) };
+      // 工具循环字段必须保留，否则 DeepSeek 等会 422 missing tool_call_id
+      if (m.tool_calls) out.tool_calls = m.tool_calls;
+      if (m.tool_call_id) out.tool_call_id = m.tool_call_id;
+      if (m.name) out.name = m.name;
+      return out;
+    }),
     temperature,
     stream
   };

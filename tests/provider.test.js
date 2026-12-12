@@ -144,3 +144,13 @@ test("百炼 maas 主机自动补 compatible-mode 路径", () => {
     "https://ws-x.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
   );
 });
+
+test("openai 工具循环字段保留", () => {
+  const messages = [
+    { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "read_paper", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "c1", name: "read_paper", content: "text" }
+  ];
+  const req = buildChatRequest({ kind: "openai", baseUrl: "https://x/v1", apiKey: "k", model: "m", messages });
+  assert.equal(req.body.messages[0].tool_calls[0].id, "c1");
+  assert.equal(req.body.messages[1].tool_call_id, "c1");
+});

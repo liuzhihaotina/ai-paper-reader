@@ -59,3 +59,27 @@ test("contentId：同内容同 ID，不同内容不同 ID", async () => {
   assert.notEqual(await contentId(a), await contentId(c));
   assert.match(await contentId(a), /^[0-9a-f]{32}$/);
 });
+
+test("findBySource 多级匹配：source / arXiv ID / 文件名（老缓存无 source）", async () => {
+  const { FsSync } = await import("../src/reader/fs-sync.js");
+  const store = await import("../src/reader/store.js");
+  const metas = new Map([
+    ["Old-Paper-aaaaaaaa", { id: "aaaaaaaa-1111", title: "Old", fileName: "2612.00978.pdf" }],
+    ["Other-Paper-bbbbbbbb", { id: "bbbbbbbb-2222", title: "Other", fileName: "other.pdf", source: "https://x/other.pdf" }]
+  ]);
+  const backend = {
+    supported: true, ready: true, name: "pc",
+    listDirs: async () => [...metas.keys()],
+    readFile: async (dir, name) => {
+      if (name === "meta.json") return JSON.stringify(metas.get(dir));
+      throw new Error("ENOENT");
+    }
+  };
+  store.attachDisk(new FsSync(backend));
+  store.setMode("disk");
+  assert.equal(await store.findBySource("https://arxiv.org/abs/2612.00978v3"), "aaaaaaaa-1111");
+  assert.equal(await store.findBySource("https://arxiv.org/pdf/2612.00978"), "aaaaaaaa-1111");
+  assert.equal(await store.findBySource("https://x/other.pdf"), "bbbbbbbb-2222");
+  assert.equal(await store.findBySource("https://arxiv.org/abs/9999.99999"), null);
+  store.setMode("idb");
+});

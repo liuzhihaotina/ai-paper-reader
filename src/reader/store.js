@@ -6,6 +6,7 @@
 import * as idb from "../core/db.js";
 import { paperDirName } from "../core/fs-cache.js";
 import { contentId } from "../core/hash.js";
+import { arxivIdOf, basenameOf } from "../core/url.js";
 
 const TEXT_FILES = ["meta.json", "paragraphs.json", "cache.json", "qa.json", "vocab.json", "overviews.json"];
 
@@ -124,17 +125,34 @@ class DiskStore {
     await this.flush(doc.id);
   }
 
-  /** 按来源 URL 找已缓存论文（免二次下载）。 */
+  /** 按来源 URL 找已缓存论文（免二次下载）：source → arXiv ID → 文件名 多级匹配。 */
   async findBySource(url) {
     if (!url) return null;
+    const wantArxiv = arxivIdOf(url);
+    const wantBase = basenameOf(url);
     const names = await this.fs.backend.listDirs();
+    let fallback = null;
     for (const name of names) {
       const raw = await this.fs.backend.readFile(name, "meta.json").catch(() => null);
       if (!raw) continue;
       const meta = JSON.parse(raw);
       if (meta.source === url) return meta.id;
+      if (!fallback) {
+        if (wantArxiv && (arxivIdOf(meta.source || "") === wantArxiv || String(meta.fileName || "").startsWith(wantArxiv))) fallback = meta.id;
+        else if (wantBase && meta.fileName === wantBase) fallback = meta.id;
+      }
     }
-    return null;
+    return fallback;
+  }
+
+  /** 回填来源 URL，老缓存也能被 ?url= 命中。 */
+  async setSource(docId, url) {
+    if (!url) return;
+    const state = await this.load(docId);
+    if (!state.meta || state.meta.source === url) return;
+    state.meta.source = url;
+    this.touch(docId, "meta.json");
+    await this.flush(docId);
   }
 
   async getDoc(docId) {
@@ -335,11 +353,17 @@ export const removeVocab = (id) => pick().removeVocab(id);
 export const getOverviews = (id) => pick().getOverviews(id);
 export const putOverview = (id, task, text) => pick().putOverview(id, task, text);
 export const findBySource = (url) => (mode === "disk" && disk?.ready ? disk.findBySource(url) : idbFindBySource(url));
+export const setSource = (docId, url) => (mode === "disk" && disk?.ready ? disk.setSource(docId, url) : Promise.resolve());
 
 async function idbFindBySource(url) {
   if (!url) return null;
   const docs = await idb.listDocs();
-  return docs.find((doc) => doc.source === url)?.id || null;
+  const wantArxiv = arxivIdOf(url);
+  const wantBase = basenameOf(url);
+  return docs.find((doc) => doc.source === url)?.id
+    || docs.find((doc) => wantArxiv && (arxivIdOf(doc.source || "") === wantArxiv || String(doc.fileName || "").startsWith(wantArxiv)))?.id
+    || docs.find((doc) => wantBase && doc.fileName === wantBase)?.id
+    || null;
 }
 
 export const putModel = (id, model) => (mode === "disk" && disk?.ready ? disk.putModel(id, model) : Promise.resolve());

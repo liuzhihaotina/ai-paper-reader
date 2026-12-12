@@ -4,7 +4,7 @@ import "fake-indexeddb/auto";
 import { resetDbForTests, addVocab, deleteChat, getChat, getDoc, getTranslation, getVector, listDocs, listVocab, putChat, putDoc, putTranslation, putVector, removeVocab } from "../src/core/db.js";
 import { DEFAULT_SETTINGS, isChatReady, isEmbedReady, isVisionReady, normalizeSettings, visionCustom, visionTarget, withPreset } from "../src/core/settings.js";
 import { bilingualMarkdown, translationFilename, vocabCsv } from "../src/core/export.js";
-import { isPaperUrl, normalizePdfUrl } from "../src/core/url.js";
+import { arxivIdOf, basenameOf, isPaperUrl, normalizePdfUrl } from "../src/core/url.js";
 
 
 test("设置：预设、夹取、就绪判断", () => {
@@ -114,4 +114,13 @@ test("生词 CSV：BOM、引号转义、换行压平", () => {
   assert.match(csv, /"line1 line2"/);
   assert.match(csv, /2026-12-11/);
   assert.match(vocabCsv([]), /^\ufeffword,meaning/);
+});
+
+test("arxivIdOf / basenameOf 归一", () => {
+  assert.equal(arxivIdOf("https://arxiv.org/abs/2612.00978v7"), "2612.00978");
+  assert.equal(arxivIdOf("https://arxiv.org/pdf/2612.00978"), "2612.00978");
+  assert.equal(arxivIdOf("https://arxiv.org/html/2612.00978v1"), "2612.00978");
+  assert.equal(arxivIdOf("https://example.com/paper.pdf"), "");
+  assert.equal(basenameOf("https://arxiv.org/pdf/2612.00978v7"), "2612.00978v7");
+  assert.equal(basenameOf("not a url"), "");
 });

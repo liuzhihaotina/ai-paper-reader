@@ -36,6 +36,7 @@
 | 知识库目录镜像（D 盘每篇子文件夹） | ✅ | E2E+真机 | File System Access；meta/paragraphs/translations/ocr/qa/vocab/overview + 根 index.json；真机 Kairos qa=1 trans=19 落盘 |
 | 磁盘为主存储（IDB 只留句柄） | ✅ | E2E 双模式 | store.js 门面 idb/disk 双后端；disk 每篇 meta/paragraphs/cache/qa/vocab/overviews.json + paper.pdf；开启时自动迁移 IDB；E2E 断言 IDB 0 篇 |
 | 未选目录时 IDB 自动淘汰 | ✅ | 单测+E2E | 保留最近 idbKeep(默认30) 篇，超出删最旧含其缓存 |
+| 历史/?url= 缓存优先（多级匹配） | ✅ | 单测+E2E | source→arXiv ID→文件名；老缓存无 source 也命中；命中后回填 source |
 | 配置自动保存/新标签继承 | ✅ | E2E | 改动 400ms 防抖写 chrome.storage.local；新标签断言继承模型名 |
 | 同文唯一文件夹（内容哈希 docId） | ✅ | E2E 双模式+离线真机 | 随机 docId 改 SHA-256 前32位；disk flush 复用已有目录；合并重复按钮+离线脚本；真机 D 盘 15 目录→2 篇 |
 | 翻译流式上屏 | ⏳ | | 当前批量非流式 |
@@ -56,6 +57,7 @@
 - 2026-12-11 浮条加 ✕；点空白改 pointerdown（b2d0671）；修复 [hidden] 被 display:flex 覆盖导致浮条关不掉（9597584）。
 - 2026-12-11 页码改输入框回车跳转，越界夹取（15a8674）。
 - 2026-12-11 目录抽屉 + PDF 链接注解层（内部跳页/外部新标签）；Kairos3.2 真机验证（18a2c83）。
+- 2026-12-12 历史条目免下载（用户"点历史显示正在下载"）：原 findBySource 仅精确匹配 meta.source，老缓存无该字段→落空去下载。改多级匹配 source→arxivIdOf→basenameOf(fileName)，命中后 setSource 回填；单测覆盖老缓存无 source 命中；E2E 断言同 URL 二次打开不增下载。bump 0.3.2，57 单测。
 - 2026-12-12 配置自动保存（用户"每次打开新页面继承上一次"）：原仅「保存设置」写盘→改 input/change 400ms 防抖自动写 chrome.storage.local；fsPrimary/chatCanSee/预设切换即时落盘；E2E 断言新标签继承模型名。另：历史/标签标题显示论文名(f66162d)。
 - 2026-12-12 同文唯一文件夹（用户"D盘好多副本"）：根因每次打开随机 docId→新目录。改 contentId=SHA-256(bytes) 前32位；DiskStore.flush 复用已有目录（标题变也不另建）；mergeDuplicates 按内容哈希分组合并 qa/译文/生词/overview 后删副本（无 pdf 的旧镜像按标题→哈希映射归组）；设置加「合并重复文件夹」；离线脚本 scripts/dedupe-paper-cache.mjs（dry-run/--apply）真机把 D 盘 15 目录合并为 2 篇并重建 index.json。E2E 双模式断言同篇二次打开不新建目录/IDB 记录。55 单测。
 - 2026-12-12 磁盘为主存储（用户"IndexedDB 越看越多还得清理？能直接挂载 D 吗"）：store.js 门面切换 idb/disk 双后端；disk 模式全部数据以 D 盘结构化 json+pdf 为准，IndexedDB 仅句柄；开启 fsPrimary 自动 migrateIdbToDisk 并清 IDB；镜像 markdown 改 prune:false 不删结构化文件；未选目录时 pruneIdb 保留最近 30 篇自动淘汰。E2E 双模式全过（disk 模式断言 paper.pdf/paragraphs.json/cache.json/qa.json 在磁盘且 IDB 0 篇）。真机授权在用户日常 Chrome 完成，自动化独立 profile 授权不互通，故 disk 真机以 E2E 为准。54 单测。

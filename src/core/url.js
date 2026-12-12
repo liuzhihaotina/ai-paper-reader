@@ -22,3 +22,17 @@ export function isPaperUrl(raw) {
     return false;
   }
 }
+
+/** 从 URL 提取 arXiv ID（abs/pdf/html、带版本号都归一）。 */
+export function arxivIdOf(raw) {
+  const match = String(raw || "").match(/arxiv\.org\/(?:abs|pdf|html)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+\/\d{7}(?:v\d+)?)/i);
+  return match ? match[1].replace(/v\d+$/i, "") : "";
+}
+
+export function basenameOf(raw) {
+  try {
+    return decodeURIComponent(new URL(String(raw)).pathname.split("/").filter(Boolean).pop() || "");
+  } catch {
+    return "";
+  }
+}

@@ -560,6 +560,7 @@ async function main() {
   if (pdfDownloads2 !== pdfDownloads) throw new Error(`二次打开同 URL 又下载了：${pdfDownloads}→${pdfDownloads2}`);
   log("同 URL 二次打开命中缓存免下载通过");
 
+
   // 6. 设置「自动接管」后，普通 PDF 链接直接进阅读器
   await online.evaluate(async () => {
     const { settings } = await chrome.storage.local.get("settings");

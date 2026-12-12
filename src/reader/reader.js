@@ -18,7 +18,7 @@ import { FsSync, indexEntry } from "./fs-sync.js";
 import { cacheKey } from "./translate.js";
 import { getDocument } from "../../vendor/pdfjs/pdf.min.mjs";
 import { getFsHandle } from "../core/db.js";
-import { addVocab, attachDisk, deleteChat, deleteDoc, flushStore, getChat, getDoc, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, findBySource, migrateIdbToDisk, mergeDuplicates, pruneIdb, putChat, putDoc, putModel, putOverview, putTranslation, removeVocab, setCurrentDoc, setMode, currentMode } from "./store.js";
+import { addVocab, attachDisk, deleteChat, deleteDoc, flushStore, getChat, getDoc, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, findBySource, migrateIdbToDisk, mergeDuplicates, pruneIdb, putChat, setSource, putDoc, putModel, putOverview, putTranslation, removeVocab, setCurrentDoc, setMode, currentMode } from "./store.js";
 
 const $ = (id) => document.getElementById(id);
 const md = window.markdownit({ html: false, linkify: true, breaks: true });
@@ -472,6 +472,7 @@ async function openUrl(raw) {
   const cachedId = await findBySource(url).catch(() => null);
   if (cachedId) {
     toast("命中 D 盘/本地缓存，免下载打开");
+    setSource(cachedId, url).catch(() => {});
     await loadRecent(cachedId);
     return;
   }

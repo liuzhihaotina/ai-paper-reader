@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI 论文阅读助手",
   "description": "学术论文 AI 阅读助手：语境词典、选区解释、全文翻译、论文级检索问答。模型接口自配，密钥只存本机。",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "minimum_chrome_version": "114",
   "action": {
     "default_title": "打开 AI 论文阅读助手"

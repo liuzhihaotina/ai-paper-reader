@@ -23,6 +23,11 @@ export class AiClient {
   dispatch(message) {
     const entry = this.pending.get(message?.id);
     if (!entry) return;
+    if (message.type === "restart") {
+      entry.text = "";
+      entry.onRestart?.();
+      return;
+    }
     if (message.type === "delta") {
       entry.text += message.text || "";
       entry.onDelta?.(message.text || "");
@@ -48,11 +53,11 @@ export class AiClient {
     }
   }
 
-  chat({ messages, stream = true, onDelta, signal, temperature, maxTokens, model, target }) {
+  chat({ messages, stream = true, onDelta, onRestart, signal, temperature, maxTokens, model, target }) {
     const id = crypto.randomUUID();
     const port = this.connect();
     return new Promise((resolve, reject) => {
-      const entry = { text: "", onDelta, resolve, reject };
+      const entry = { text: "", onDelta, onRestart, resolve, reject };
       this.pending.set(id, entry);
       if (signal) {
         if (signal.aborted) {

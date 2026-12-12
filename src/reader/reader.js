@@ -109,6 +109,10 @@ async function streamInto(container, messages, { onFinish, model, target } = {})
           scheduled = true;
           requestAnimationFrame(paint);
         }
+      },
+      onRestart: () => {
+        buffer = "";
+        container.textContent = "";
       }
     });
     buffer = text || buffer;

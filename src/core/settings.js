@@ -1,6 +1,6 @@
 /** 设置：模型、嵌入、目标语言。密钥只存 chrome.storage.local。 */
 
-import { PROVIDER_PRESETS, inferKind, presetById } from "./provider.js";
+import { PROVIDER_PRESETS, effectiveKind, inferKind, presetById } from "./provider.js";
 
 export const DEFAULT_SETTINGS = Object.freeze({
   presetId: "openai",
@@ -68,7 +68,9 @@ export function visionCustom(settings) {
   const apiKey = value.visionApiKey || value.apiKey;
   if (!baseUrl || (!apiKey && !isLocalBase(baseUrl))) return null;
   // 协议优先用户显式选择；否则按视觉 Base URL 推断，避免"聊天 anthropic + 视觉兼容接口"错配
-  const kind = value.visionKind || (value.visionBaseUrl ? inferKind(value.visionBaseUrl) : value.kind);
+  // 显式 visionKind 尊重用户；否则按视觉 URL 推断，再否则按聊天主机纠正
+  const kind = value.visionKind
+    || (value.visionBaseUrl ? inferKind(value.visionBaseUrl) : effectiveKind(value.kind, baseUrl));
   return { kind, baseUrl, apiKey, model: value.visionModel, source: "vision" };
 }
 
@@ -82,7 +84,7 @@ export function visionTarget(settings) {
   const value = normalizeSettings(settings);
   const custom = visionCustom(value);
   const chat = isChatReady(value)
-    ? { kind: value.kind, baseUrl: value.baseUrl, apiKey: value.apiKey, model: value.model, source: "chat" }
+    ? { kind: effectiveKind(value.kind, value.baseUrl), baseUrl: value.baseUrl, apiKey: value.apiKey, model: value.model, source: "chat" }
     : null;
   if (value.chatCanSee && chat) return chat;
   if (value.chatVisionFailed) return custom;

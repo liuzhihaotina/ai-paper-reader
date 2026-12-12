@@ -3,7 +3,7 @@
  * 页面通过长连接 port 发消息，SW 把 SSE 增量原样回传，便于侧栏流式渲染。
  */
 
-import { buildChatRequest, buildHeaders, consumeSse, embeddingUrl, extractDelta, extractError, extractEmbedding, modalEmbeddingUrl } from "../core/provider.js";
+import { buildChatRequest, buildHeaders, consumeSse, effectiveKind, embeddingUrl, extractDelta, extractError, extractEmbedding, flipKind, looksLikeShapeError, modalEmbeddingUrl } from "../core/provider.js";
 import { isPaperUrl } from "../core/url.js";
 import { DEFAULT_SETTINGS, normalizeSettings, visionCustom } from "../core/settings.js";
 import { looksLikeRefusal, looksLikeVisionError, probeMessages } from "../core/vision-probe.js";
@@ -87,7 +87,7 @@ async function runChat(message, controller, port) {
   try {
     const settings = await readSettings();
     let endpoint = {
-      kind: settings.kind,
+      kind: effectiveKind(settings.kind, settings.baseUrl),
       baseUrl: settings.baseUrl,
       apiKey: settings.apiKey,
       model: message.model || settings.model
@@ -136,6 +136,11 @@ async function runChat(message, controller, port) {
         endpoint = backup;
         continue;
       }
+      // 形状类报错（如 anthropic 图片块发到兼容接口 422）：换协议形状重试一次
+      if (attempt < 2 && looksLikeShapeError(text)) {
+        endpoint = { ...endpoint, kind: flipKind(endpoint.kind) };
+        continue;
+      }
       post(port, { type: "error", id, message: `HTTP ${response.status}：${detail || "请求失败"}` });
       return;
     }
@@ -178,6 +183,15 @@ async function runChat(message, controller, port) {
         }
       });
     }
+    // 聊天模型 200 但拒答"看不到图"：清屏回落视觉模型重来
+    const refusalBackup = visionCustom(settings);
+    if (message.target === "vision" && endpoint.source === "chat" && attempt < 2 &&
+        refusalBackup && looksLikeRefusal(full)) {
+      await learnVision(port, { chatCanSee: false, chatVisionFailed: true });
+      endpoint = refusalBackup;
+      post(port, { type: "restart", id });
+      continue;
+    }
     post(port, { type: "done", id, text: full });
     return;
     }
@@ -196,7 +210,7 @@ async function runChat(message, controller, port) {
  */
 async function resolveVision(settings, port) {
   const chat = settings.baseUrl && settings.model && (settings.apiKey || isLocalBase(settings.baseUrl))
-    ? { kind: settings.kind, baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, source: "chat" }
+    ? { kind: effectiveKind(settings.kind, settings.baseUrl), baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, source: "chat" }
     : null;
   const custom = visionCustom(settings);
 

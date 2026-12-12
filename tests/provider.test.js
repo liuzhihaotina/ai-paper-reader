@@ -111,3 +111,16 @@ test("inferKind 按主机推断协议", async () => {
   assert.equal(inferKind("https://api.deepseek.com/v1"), "openai");
   assert.equal(inferKind("http://127.0.0.1:11434/v1"), "openai");
 });
+
+test("effectiveKind 纠正主机错配 + 形状报错判定", async () => {
+  const { effectiveKind, looksLikeShapeError, flipKind } = await import("../src/core/provider.js");
+  assert.equal(effectiveKind("anthropic", "https://api.anthropic.com"), "anthropic");
+  assert.equal(effectiveKind("anthropic", "https://apidock.ai/v1"), "openai");
+  assert.equal(effectiveKind("anthropic", "http://127.0.0.1:8080/v1"), "openai");
+  assert.equal(effectiveKind("gemini", "https://api.deepseek.com/v1"), "openai");
+  assert.equal(effectiveKind("openai", "https://api.anthropic.com"), "openai");
+  assert.equal(looksLikeShapeError("unknown variant `image`, expected one of `text`, `image_url`, `file`"), true);
+  assert.equal(looksLikeShapeError("rate limit"), false);
+  assert.equal(flipKind("openai"), "anthropic");
+  assert.equal(flipKind("anthropic"), "openai");
+});

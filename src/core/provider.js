@@ -17,12 +17,33 @@ export function presetById(id) {
   return PROVIDER_PRESETS.find((preset) => preset.id === id) || PROVIDER_PRESETS[0];
 }
 
-/** 已知厂商主机 → 协议；其余（自建/代理）尊重用户选择。 */
+/** 已知厂商主机 → 协议；其余（自建/代理）默认 OpenAI 兼容。 */
 export function inferKind(baseUrl) {
   const base = String(baseUrl || "");
   if (/anthropic\.com/i.test(base)) return "anthropic";
   if (/generativelanguage\.googleapis\.com/i.test(base)) return "gemini";
   return "openai";
+}
+
+/**
+ * 线上协议：用户选的协议若与主机明显不符（如 anthropic 配到兼容接口/代理），
+ * 按主机纠正。anthropic 文本块在兼容接口上能通过、只有图片块 422，正是这种错配。
+ */
+export function effectiveKind(kind, baseUrl) {
+  const base = String(baseUrl || "");
+  if (kind === "anthropic" && !/anthropic\.com/i.test(base)) return "openai";
+  if (kind === "gemini" && !/generativelanguage\.googleapis\.com/i.test(base)) return "openai";
+  return kind || "openai";
+}
+
+/** 形状类报错：换一种协议形状重试有望成功。 */
+export function looksLikeShapeError(message) {
+  return /(unknown variant|deserialize|invalid.*content|content.*invalid|expected one of)/i.test(String(message || ""));
+}
+
+/** openai ↔ anthropic 互换（gemini 归 openai）。 */
+export function flipKind(kind) {
+  return kind === "anthropic" ? "openai" : "anthropic";
 }
 
 function trimBase(baseUrl) {

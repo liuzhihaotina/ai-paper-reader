@@ -6,9 +6,11 @@ import path from "node:path";
 
 const fixture = path.resolve(import.meta.dirname, "../fixtures/sample-paper.pdf");
 
-export function startMockServer({ vision = false } = {}) {
+export function startMockServer({ vision = false, shape = "openai" } = {}) {
   const requests = [];
   let canSee = vision;
+  let acceptShape = shape;
+  let refuseVision = false;
   const server = http.createServer((req, res) => {
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors());
@@ -28,20 +30,31 @@ export function startMockServer({ vision = false } = {}) {
       }
       const hasImage = (body.messages || []).some((message) => Array.isArray(message.content) &&
         message.content.some((part) => part.type === "image" || part.type === "image_url"));
+      const imageParts = (body.messages || []).flatMap((m) => Array.isArray(m.content) ? m.content : []);
+      const wrongShape = imageParts.some((part) =>
+        acceptShape === "openai" ? (part.type === "image" && part.source) : part.type === "image_url");
+      if (hasImage && canSee && wrongShape) {
+        res.writeHead(422, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Failed to deserialize the JSON body: unknown variant, expected one of `text`, `image_url`, `file`" } }));
+        return;
+      }
       if (hasImage && !canSee) {
         res.writeHead(400, { ...cors(), "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: { message: "The model does not support image input" } }));
         return;
       }
-      if (!req.url.includes("/chat/completions")) {
+      if (!req.url.includes("/chat/completions") && !req.url.includes("/v1/messages")) {
         res.writeHead(404, cors());
         res.end("not found");
         return;
       }
-      const content = answerFor(body);
+      const content = answerFor(body, { refuseVision });
+      const isAnthropic = req.url.includes("/v1/messages");
       if (body.stream === false) {
         res.writeHead(200, { ...cors(), "Content-Type": "application/json" });
-        res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content } }] }));
+        res.end(JSON.stringify(isAnthropic
+          ? { content: [{ type: "text", text: content }] }
+          : { choices: [{ message: { role: "assistant", content } }] }));
         return;
       }
       res.writeHead(200, {
@@ -58,7 +71,9 @@ export function startMockServer({ vision = false } = {}) {
           res.end();
           return;
         }
-        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: pieces[i] } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify(isAnthropic
+          ? { type: "content_block_delta", delta: { type: "text_delta", text: pieces[i] } }
+          : { choices: [{ delta: { content: pieces[i] } }] })}\n\n`);
         i += 1;
       }, 3);
       res.on("close", () => clearInterval(timer));
@@ -72,19 +87,22 @@ export function startMockServer({ vision = false } = {}) {
         baseUrl: `http://127.0.0.1:${port}/v1`,
         requests,
         setVision: (value) => { canSee = Boolean(value); },
+        setShape: (value) => { acceptShape = value; },
+        setRefuseVision: (value) => { refuseVision = Boolean(value); },
         close: () => new Promise((done) => server.close(done))
       });
     });
   });
 }
 
-function answerFor(body) {
+function answerFor(body, { refuseVision = false } = {}) {
   const messages = body.messages || [];
-  const system = messages.find((message) => message.role === "system")?.content || "";
+  const system = body.system || messages.find((message) => message.role === "system")?.content || "";
   const userMessage = [...messages].reverse().find((message) => message.role === "user");
   const user = typeof userMessage?.content === "string" ? userMessage.content : "";
   const hasImage = messages.some((message) => Array.isArray(message.content) &&
     message.content.some((part) => part.type === "image" || part.type === "image_url"));
+  if (hasImage && refuseVision) return "I cannot see or analyze images. Please provide text.";
   if (system.includes("OCR 转写器")) {
     return "We propose the Transformer based solely on attention mechanisms.\n\nScaled dot-product attention computes weights over values.";
   }

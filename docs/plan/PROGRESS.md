@@ -50,6 +50,7 @@
 - 2026-12-11 浮条加 ✕；点空白改 pointerdown（b2d0671）；修复 [hidden] 被 display:flex 覆盖导致浮条关不掉（9597584）。
 - 2026-12-11 页码改输入框回车跳转，越界夹取（15a8674）。
 - 2026-12-11 目录抽屉 + PDF 链接注解层（内部跳页/外部新标签）；Kairos3.2 真机验证（18a2c83）。
+- 2026-12-12 422 二层根因与自愈（用户第二张截图）：聊天协议选 anthropic 但 Base URL 是兼容接口时，文本块能过、图片块 422。新增 effectiveKind 按主机纠正线上协议；形状类报错（unknown variant/deserialize）自动换协议形状重试（URL 随之切换）；聊天 200 但拒答"看不到图"时清屏（restart 消息）回落视觉并纠正结论。真机：anthropic+百炼兼容+qwen-flash 拒答 → 回落 qwen3-vl-plus 公式解释成功、结论纠正。43 单测 + E2E 19 项全过。
 - 2026-12-12 修 422 错配（用户截图）：视觉接口协议原先跟随聊天协议，聊天 anthropic + 视觉 OpenAI 兼容接口时发出 anthropic 形状图片块→422 unknown variant image。改为视觉协议按 Base URL 推断（inferKind，显式 visionKind 优先）+ normalizeContent 双向兜底（openai 收 anthropic 形状、anthropic 收 image_url 形状）。真机错配配置复现→修复后框选成功；42 单测 + E2E 17 项全过。
 - 2026-12-12 语义纠正：视觉模型定位改为"备用"（聊天优先），修正设置页/README 旧文案"填了则优先用它"；补手动勾选错误时的 400/视觉报错回落（runChat 重试一次并纠正结论）。视觉选型对照实测（Kairos p4 密文本 / p24 公式页扫描 OCR 召回率）：deepseek-chat 98.2%/86.4%、3.5s/2.3s；qwen3-vl-plus 97.5%/86.4%、11.9s/6.9s → 推荐不另配视觉模型（DeepSeek 已识图且更快），qwen3-vl-plus 仅作备用。
 - 2026-12-11 视觉配置批：视觉接口可独立配 Base URL/Key/协议（留空回落聊天）；识图能力自动探测——视觉请求先让聊天模型试（16x16 纯红图 + 一问），拒答或 400 判不会识图→自动改用视觉模型并把结论写回设置（chatCanSee/chatVisionFailed），下次不再探测；设置页可手动勾选跳过探测或一键重新探测。真机：DeepSeek-chat 实测已支持识图（答 Red）→直用；qwen3-coder-flash 拒答、qwen-long 400 →均回落 qwen3-vl-plus OCR 9.1/9.2s 成功。40 单测 + E2E 15 项全过。

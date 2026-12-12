@@ -382,6 +382,43 @@ async function main() {
   const imagePart = wire.body.messages.flatMap((m) => Array.isArray(m.content) ? m.content : []).find((part) => part.type === "image_url" || part.type === "image");
   if (imagePart?.type !== "image_url") throw new Error("视觉请求仍是 anthropic 形状（会 422）");
   log("协议错配回归通过（image_url 形状）");
+
+  // 4.11 形状报错自愈：mock 只认 anthropic 形状 → 首发 openai 422 → 自动换形状重试成功
+  await page.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, kind: "openai", chatCanSee: true, chatVisionFailed: false, visionModel: "" } });
+  });
+  mock.setVision(true);
+  mock.setShape("anthropic");
+  await page.click("#cropBtn");
+  const paneBox6 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox6.x + 100, paneBox6.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(paneBox6.x + 300, paneBox6.y + 260, { steps: 6 });
+  await page.mouse.up();
+  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
+  mock.setShape("openai");
+  log("形状报错自动换协议重试通过");
+
+  // 4.12 聊天 200 拒答 → 清屏回落视觉
+  await page.evaluate(async ({ visionUrl }) => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, kind: "openai", chatCanSee: true, chatVisionFailed: false, visionModel: "mock-vision", visionBaseUrl: visionUrl, visionApiKey: "vk" } });
+  }, { visionUrl: visionMock.baseUrl });
+  mock.setRefuseVision(true);
+  await page.click("#cropBtn");
+  const paneBox7 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox7.x + 100, paneBox7.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(paneBox7.x + 300, paneBox7.y + 260, { steps: 6 });
+  await page.mouse.up();
+  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
+  const noRefusal = await page.$eval("#understandAnswer", (n) => !/cannot see/i.test(n.textContent));
+  if (!noRefusal) throw new Error("拒答文本残留在答案里");
+  const learnedRefusal = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
+  if (learnedRefusal.chatVisionFailed !== true) throw new Error("拒答后结论没有纠正");
+  mock.setRefuseVision(false);
+  log("聊天拒答 → 清屏回落视觉通过");
   await page.screenshot({ path: path.join(tmpDir, "e2e-translate.png") });
   screenshots.push("e2e-translate.png");
 

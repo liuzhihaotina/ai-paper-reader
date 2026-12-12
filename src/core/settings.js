@@ -1,6 +1,6 @@
 /** 设置：模型、嵌入、目标语言。密钥只存 chrome.storage.local。 */
 
-import { PROVIDER_PRESETS, presetById } from "./provider.js";
+import { PROVIDER_PRESETS, inferKind, presetById } from "./provider.js";
 
 export const DEFAULT_SETTINGS = Object.freeze({
   presetId: "openai",
@@ -67,13 +67,9 @@ export function visionCustom(settings) {
   const baseUrl = value.visionBaseUrl || value.baseUrl;
   const apiKey = value.visionApiKey || value.apiKey;
   if (!baseUrl || (!apiKey && !isLocalBase(baseUrl))) return null;
-  return {
-    kind: value.visionKind || value.kind,
-    baseUrl,
-    apiKey,
-    model: value.visionModel,
-    source: "vision"
-  };
+  // 协议优先用户显式选择；否则按视觉 Base URL 推断，避免"聊天 anthropic + 视觉兼容接口"错配
+  const kind = value.visionKind || (value.visionBaseUrl ? inferKind(value.visionBaseUrl) : value.kind);
+  return { kind, baseUrl, apiKey, model: value.visionModel, source: "vision" };
 }
 
 /**

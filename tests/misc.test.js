@@ -41,6 +41,11 @@ test("visionTarget：自动探测语义 / 已确认能 / 已确认不能 / 自�
   assert.equal(visionCustom(chat), null);
   // 聊天不可用时直接用自定义
   assert.equal(visionTarget({ baseUrl: "", model: "", visionModel: "vl", visionBaseUrl: "https://vis/v1", visionApiKey: "vk" }).source, "vision");
+  // 聊天 anthropic + 视觉独立兼容接口 → 视觉协议按 URL 推断为 openai，不错配
+  const mixed = visionTarget({ baseUrl: "https://api.anthropic.com", model: "claude", apiKey: "k", kind: "anthropic", chatVisionFailed: true, visionModel: "vl", visionBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", visionApiKey: "vk" });
+  assert.equal(mixed.kind, "openai");
+  // 显式 visionKind 优先
+  assert.equal(visionTarget({ baseUrl: "https://api.anthropic.com", model: "c", apiKey: "k", kind: "anthropic", chatVisionFailed: true, visionModel: "vl", visionBaseUrl: "https://x/v1", visionApiKey: "vk", visionKind: "gemini" }).kind, "gemini");
   // 本地接口可无 key
   assert.ok(visionTarget({ baseUrl: "http://127.0.0.1:11434/v1", model: "llava" }));
 });;

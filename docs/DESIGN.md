@@ -144,6 +144,7 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
   - 200 但回答命中拒答模式（cannot/无法/看不到…）→ 不会识图；
   - 正常回答 → 能识图。
   结论经 `learnVision()` 写回 `chrome.storage.local` 并推 `visionLearned` 给页面更新 UI；网络等临时故障不下结论。
+- **协议错配防护（2026-12-12 用户 422 截图）**：视觉协议不再无条件跟随聊天协议——`visionBaseUrl` 存在时按主机推断（anthropic.com / generativelanguage → 对应协议，其余 openai），显式 `visionKind` 优先；`normalizeContent` 另做双向兜底转换，任何内部/跨厂商图片形状都不会以错误变体上线。
 - **缓存键**：OCR 缓存键含路由目标的 model+baseUrl，探测结论翻转后最多重 OCR 一次，不会串用别家的转写。
 - **真机三路径**：DeepSeek-chat 现已支持识图（探测答 Red）→直用聊天；qwen3-coder-flash 回 "I cannot see…" →回落；qwen-long 对图片 content 直接 400 →回落。回落 OCR 均 9s 级成功。
 - 设置页保留手动勾选（跳过探测）与「重新探测」按钮，自动结论透明可见。

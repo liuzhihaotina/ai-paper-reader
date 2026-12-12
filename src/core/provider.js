@@ -17,6 +17,14 @@ export function presetById(id) {
   return PROVIDER_PRESETS.find((preset) => preset.id === id) || PROVIDER_PRESETS[0];
 }
 
+/** 已知厂商主机 → 协议；其余（自建/代理）尊重用户选择。 */
+export function inferKind(baseUrl) {
+  const base = String(baseUrl || "");
+  if (/anthropic\.com/i.test(base)) return "anthropic";
+  if (/generativelanguage\.googleapis\.com/i.test(base)) return "gemini";
+  return "openai";
+}
+
 function trimBase(baseUrl) {
   return String(baseUrl || "").trim().replace(/\/+$/, "");
 }
@@ -71,18 +79,36 @@ export function normalizeContent(kind, content) {
   if (typeof content === "string") return content;
   const parts = Array.isArray(content) ? content : [{ type: "text", text: String(content ?? "") }];
   if (kind === "anthropic") {
-    return parts.map((part) => part.type === "image"
-      ? { type: "image", source: { type: "base64", media_type: part.mime || "image/png", data: part.base64 } }
-      : { type: "text", text: part.text || "" });
+    return parts.map((part) => {
+      if (part.type === "image" || part.type === "image_url" || part.source?.data) {
+        const url = part.image_url?.url || "";
+        const match = url.match(/^data:([^;]+);base64,(.*)$/);
+        return {
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: part.mime || part.source?.media_type || match?.[1] || "image/png",
+            data: part.base64 || part.source?.data || match?.[2] || ""
+          }
+        };
+      }
+      return { type: "text", text: part.text || "" };
+    });
   }
   if (kind === "gemini") {
     return parts.map((part) => part.type === "image"
       ? { inline_data: { mime_type: part.mime || "image/png", data: part.base64 } }
       : { text: part.text || "" });
   }
-  return parts.map((part) => part.type === "image"
-    ? { type: "image_url", image_url: { url: `data:${part.mime || "image/png"};base64,${part.base64}` } }
-    : { type: "text", text: part.text || "" });
+  return parts.map((part) => {
+    if (part.type === "image" || part.type === "image_url" || part.source?.data) {
+      const mime = part.mime || part.source?.media_type || "image/png";
+      const data = part.base64 || part.source?.data || "";
+      const url = part.image_url?.url || `data:${mime};base64,${data}`;
+      return { type: "image_url", image_url: { url } };
+    }
+    return { type: "text", text: part.text || "" };
+  });
 }
 
 function textOf(content) {

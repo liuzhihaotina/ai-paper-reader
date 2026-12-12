@@ -92,3 +92,22 @@ test("识图探测：拒答与视觉报错判定", async () => {
   const messages = probeMessages();
   assert.equal(messages[0].content[1].type, "image");
 });
+
+test("跨形状图片块兜底转换", () => {
+  const anthropicShape = [{ type: "image", source: { type: "base64", media_type: "image/png", data: "QUJD" } }];
+  const openai = normalizeContent("openai", anthropicShape);
+  assert.equal(openai[0].type, "image_url");
+  assert.equal(openai[0].image_url.url, "data:image/png;base64,QUJD");
+  const openaiShape = [{ type: "image_url", image_url: { url: "data:image/jpeg;base64,eA==" } }];
+  const claude = normalizeContent("anthropic", openaiShape);
+  assert.equal(claude[0].source.media_type, "image/jpeg");
+  assert.equal(claude[0].source.data, "eA==");
+});
+
+test("inferKind 按主机推断协议", async () => {
+  const { inferKind } = await import("../src/core/provider.js");
+  assert.equal(inferKind("https://api.anthropic.com"), "anthropic");
+  assert.equal(inferKind("https://generativelanguage.googleapis.com/v1beta"), "gemini");
+  assert.equal(inferKind("https://api.deepseek.com/v1"), "openai");
+  assert.equal(inferKind("http://127.0.0.1:11434/v1"), "openai");
+});

@@ -363,6 +363,25 @@ async function main() {
   const corrected = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
   if (corrected.chatVisionFailed !== true || corrected.chatCanSee !== false) throw new Error("手动勾选错误后结论没有纠正");
   log("手动勾选错误 → 400 回落视觉并纠正结论通过");
+
+  // 4.10 协议错配回归：聊天 anthropic + 视觉兼容接口 → 视觉请求必须是 image_url 形状
+  await page.evaluate(async ({ visionUrl }) => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, kind: "anthropic", chatCanSee: false, chatVisionFailed: true, visionModel: "mock-vision", visionBaseUrl: visionUrl, visionApiKey: "vk", visionKind: "" } });
+  }, { visionUrl: visionMock.baseUrl });
+  await page.click("#cropBtn");
+  const paneBox5 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox5.x + 100, paneBox5.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(paneBox5.x + 320, paneBox5.y + 270, { steps: 6 });
+  await page.mouse.up();
+  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
+  const wire = [...visionMock.requests].reverse().find((request) =>
+    (request.body.messages || []).some((message) => Array.isArray(message.content))
+  );
+  const imagePart = wire.body.messages.flatMap((m) => Array.isArray(m.content) ? m.content : []).find((part) => part.type === "image_url" || part.type === "image");
+  if (imagePart?.type !== "image_url") throw new Error("视觉请求仍是 anthropic 形状（会 422）");
+  log("协议错配回归通过（image_url 形状）");
   await page.screenshot({ path: path.join(tmpDir, "e2e-translate.png") });
   screenshots.push("e2e-translate.png");
 

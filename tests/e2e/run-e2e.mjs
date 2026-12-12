@@ -611,6 +611,8 @@ async function main() {
   await page.waitForFunction(() => document.querySelector("#understandAnswer svg.apr-svg"), { timeout: 30000 });
   const noteGone = await page.$("#understandAnswer .trunc-note");
   if (noteGone) throw new Error("继续后截断提示未移除");
+  const kept = await page.$eval("#understandAnswer", (n) => n.textContent.includes("图在证明什么"));
+  if (!kept) throw new Error("继续生成清掉了前文");
   log("截断检测 + 继续生成通过");
 
   // 4.18 放开上限自动探顶：0 → 32000 起折半到模型上限并记住

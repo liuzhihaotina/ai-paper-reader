@@ -96,7 +96,7 @@ function paperMeta() {
 
 /* ---------------- 流式渲染 ---------------- */
 
-async function streamInto(container, messages, { onFinish, model, target } = {}) {
+async function streamInto(container, messages, { onFinish, model, target, prefixHtml = "" } = {}) {
   state.lastMsgs.set(container, messages);
   state.lastOpts.set(container, { onFinish, model, target, tools: null });
   let truncated = false;
@@ -106,13 +106,13 @@ async function streamInto(container, messages, { onFinish, model, target } = {})
   state.streams.set(container, controller);
 
   container.classList.add("streaming");
-  container.textContent = "";
+  container.innerHTML = prefixHtml;
   toggleStopButtons();
   let buffer = "";
   let scheduled = false;
   const paint = () => {
     scheduled = false;
-    container.innerHTML = renderRich(buffer);
+    container.innerHTML = prefixHtml + renderRich(buffer);
   };
 
   try {
@@ -164,14 +164,26 @@ function appendTruncation(container, text) {
 async function continueGeneration(container) {
   const messages = state.lastMsgs.get(container);
   const opts = state.lastOpts.get(container) || {};
-  const text = state.lastText.get(container) || "";
+  const oldText = state.lastText.get(container) || "";
   if (!messages) return;
-  const next = [...messages,
-    { role: "assistant", content: text },
-    { role: "user", content: "上一条回复被长度上限截断。从它最后一个字符处直接接着输出剩余内容：不要重复任何已输出文字，不要重新开头或复述，不要解释，直接续写。" }];
+  // 保留已渲染内容：续写追加在其后，不清屏
+  const clone = container.cloneNode(true);
+  clone.querySelector(".trunc-note")?.remove();
+  const prefixHtml = clone.innerHTML;
   container.querySelector(".trunc-note")?.remove();
-  if (opts.tools) await runRich(container, next, opts);
-  else await streamInto(container, next, opts);
+  const next = [...messages,
+    { role: "assistant", content: oldText },
+    { role: "user", content: "上一条回复被长度上限截断。从它最后一个字符处直接接着输出剩余内容：不要重复任何已输出文字，不要重新开头或复述，不要解释，直接续写。" }];
+  const merged = {
+    ...opts,
+    prefixHtml,
+    onFinish: (text) => {
+      state.lastText.set(container, oldText + text);
+      opts.onFinish?.(oldText + text);
+    }
+  };
+  if (opts.tools) await runRich(container, next, merged);
+  else await streamInto(container, next, merged);
 }
 
 function onStatusSafe(container, status) {
@@ -179,10 +191,10 @@ function onStatusSafe(container, status) {
 }
 
 /** 带工具循环的富回答：模型可 read_paper / fetch_url；无工具时退回流式。 */
-async function runRich(container, messages, { target, tools, onFinish } = {}) {
+async function runRich(container, messages, { target, tools, onFinish, prefixHtml = "" } = {}) {
   state.lastMsgs.set(container, messages);
   state.lastOpts.set(container, { target, tools, onFinish });
-  if (!tools) return streamInto(container, messages, { target, onFinish });
+  if (!tools) return streamInto(container, messages, { target, onFinish, prefixHtml });
   state.streams.get(container)?.abort();
   const controller = new AbortController();
   state.streams.set(container, controller);
@@ -193,7 +205,7 @@ async function runRich(container, messages, { target, tools, onFinish } = {}) {
       client: state.client, messages, tools,
       model: state.model, retriever: state.retriever, target,
       signal: controller.signal,
-      onStatus: (status) => { container.innerHTML = status ? `<p class="muted">${escapeHtml(status)}</p>` : ""; }
+      onStatus: (status) => { container.innerHTML = prefixHtml + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
     });
     // 工具被降级（模型不吃 tools+图片）：先无工具看图转写，再带工具以文本查全文
     if (result.toolsDropped && target === "vision" && state.ctx?.image) {
@@ -212,11 +224,11 @@ async function runRich(container, messages, { target, tools, onFinish } = {}) {
         client: state.client, messages: textOnly, tools,
         model: state.model, retriever: state.retriever, target,
         signal: controller.signal,
-        onStatus: (status) => { container.innerHTML = status ? `<p class="muted">${escapeHtml(status)}</p>` : ""; }
+        onStatus: (status) => { container.innerHTML = prefixHtml + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
       });
     }
     const text = result.text;
-    container.innerHTML = text ? renderRich(text) : `<p class="muted">模型没有返回内容。</p>`;
+    container.innerHTML = prefixHtml + (text ? renderRich(text) : `<p class="muted">模型没有返回内容。</p>`);
     if (result.truncated) appendTruncation(container, text);
     state.lastText.set(container, text);
     onFinish?.(text);

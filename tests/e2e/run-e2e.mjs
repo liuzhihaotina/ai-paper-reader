@@ -77,20 +77,58 @@ async function main() {
   log("extension id:", extensionId);
 
   const page = await browser.newPage();
+  if (process.env.APR_DISK) await page.evaluateOnNewDocument(() => { window.__APR_DISK__ = true; });
   await page.evaluateOnNewDocument(() => {
-    const store = {};
-    let index = null;
+    // 内存后端 + sessionStorage 持久化，模拟真实磁盘跨页面/跨会话
+    const load = () => {
+      const raw = sessionStorage.getItem("aprfs");
+      const dirs = new Map();
+      if (raw) {
+        for (const [dir, files] of Object.entries(JSON.parse(raw))) {
+          const m = new Map();
+          for (const [name, val] of Object.entries(files)) {
+            m.set(name, val && val.b64 ? Uint8Array.from(atob(val.b64), (c) => c.charCodeAt(0)).buffer : val);
+          }
+          dirs.set(dir, m);
+        }
+      }
+      return dirs;
+    };
+    const save = (dirs) => {
+      const out = {};
+      for (const [dir, m] of dirs) {
+        out[dir] = {};
+        for (const [name, val] of m) out[dir][name] = typeof val === "string" ? val : { b64: btoa(String.fromCharCode(...new Uint8Array(val))) };
+      }
+      sessionStorage.setItem("aprfs", JSON.stringify(out));
+    };
+    const dirs = load();
+    let index = JSON.parse(sessionStorage.getItem("aprfs-index") || "null");
     window.__APR_FS_BACKEND__ = {
       supported: true,
       ready: true,
       name: "paper_cache",
       pick: async () => "paper_cache",
       restore: async () => "paper_cache",
-      writePaper: async (dir, files) => { store[dir] = files.map((f) => ({ name: f.name, content: typeof f.content === "string" ? f.content : "[binary]" })); },
-      writeIndex: async (entries) => { index = entries; },
-      dump: () => ({ store, index })
+      writePaper: async (dir, files, { prune = true } = {}) => {
+        const m = dirs.get(dir) || new Map();
+        if (prune) for (const key of [...m.keys()]) if (!files.some((f) => f.name === key)) m.delete(key);
+        for (const f of files) m.set(f.name, f.content);
+        dirs.set(dir, m);
+        save(dirs);
+      },
+      readPaper: async (dir) => Object.fromEntries(dirs.get(dir) || []),
+      readFile: async (dir, name) => {
+        const m = dirs.get(dir);
+        if (!m || !m.has(name)) throw new Error("ENOENT " + name);
+        return m.get(name);
+      },
+      listDirs: async () => [...dirs.keys()],
+      removeDir: async (dir) => { dirs.delete(dir); save(dirs); },
+      writeIndex: async (entries) => { index = entries; sessionStorage.setItem("aprfs-index", JSON.stringify(entries)); },
+      dump: () => ({ store: Object.fromEntries([...dirs].map(([k, m]) => [k, [...m].map(([name, content]) => ({ name, content: typeof content === "string" ? content : "[binary]" }))])), index })
     };
-  });
+  });;
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("console", (message) => {
@@ -116,7 +154,8 @@ async function main() {
         chatVisionFailed: false,
         temperature: 0,
         targetLang: "简体中文",
-        embedEnabled: false
+        embedEnabled: false,
+        fsPrimary: Boolean(window.__APR_DISK__)
       }
     });
   }, { baseUrl: mock.baseUrl, visionUrl: visionMock.baseUrl });
@@ -219,7 +258,10 @@ async function main() {
   log("问答 + 引用通过:", citations.join(" | "));
 
   // 3.1 问答历史持久化：带 ?doc= 重开后对话仍在
-  const docId = await page.evaluate(() => new Promise((resolve, reject) => {
+  if (process.env.APR_DISK) await page.waitForFunction(() => window.__APR_FS_BACKEND__.dump().index?.length, { timeout: 15000 });
+  const docId = process.env.APR_DISK
+    ? (await page.evaluate(() => window.__APR_FS_BACKEND__.dump())).index[0]?.id
+    : await page.evaluate(() => new Promise((resolve, reject) => {
     const req = indexedDB.open("ai-paper-reader");
     req.onsuccess = () => {
       const db = req.result;
@@ -337,6 +379,19 @@ async function main() {
   }
   if (!fsDump.index?.length) throw new Error("index.json 没有条目");
   log(`知识库镜像通过：${dirs.length} 目录 / ${files.join(",")}`);
+  if (process.env.APR_DISK) {
+    const diskFiles = fsDump.store[dirs[0]].map((f) => f.name);
+    for (const need of ["paper.pdf", "paragraphs.json", "cache.json", "qa.json"]) {
+      if (!diskFiles.includes(need)) throw new Error(`磁盘主存储缺少 ${need}：${diskFiles.join(",")}`);
+    }
+    const idbDocs = await page.evaluate(() => new Promise((res, rej) => {
+      const q = indexedDB.open("ai-paper-reader");
+      q.onsuccess = () => { const g = q.result.transaction("docs", "readonly").objectStore("docs").getAll(); g.onsuccess = () => res(g.result.length); g.onerror = () => rej(g.error); };
+      q.onerror = () => rej(q.error);
+    }));
+    if (idbDocs !== 0) throw new Error(`磁盘模式下 IndexedDB 仍存了 ${idbDocs} 篇`);
+    log("磁盘主存储通过：结构化文件在磁盘、IndexedDB 无论文");
+  }
 
   // 4.7 聊天模型本身识图：清空视觉模型 + 勾选 chatCanSee → 框选走聊天接口
   await page.evaluate(async () => {

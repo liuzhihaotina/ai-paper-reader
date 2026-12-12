@@ -57,11 +57,21 @@ class FileSystemBackend {
     return Boolean(this.root);
   }
 
-  async writePaper(dirName, files) {
+  async readFile(dirName, name) {
+    const dir = await this.root.getDirectoryHandle(dirName);
+    const handle = await dir.getFileHandle(name);
+    const file = await handle.getFile();
+    const bytes = await file.arrayBuffer();
+    return /\.(json|md|txt)$/i.test(name) ? new TextDecoder().decode(bytes) : bytes;
+  }
+
+  async writePaper(dirName, files, { prune = true } = {}) {
     const dir = await this.root.getDirectoryHandle(dirName, { create: true });
     const keep = new Set(files.map((f) => f.name));
-    for await (const [name] of dir.entries()) {
-      if (!keep.has(name)) await dir.removeEntry(name).catch(() => {});
+    if (prune) {
+      for await (const [name] of dir.entries()) {
+        if (!keep.has(name)) await dir.removeEntry(name).catch(() => {});
+      }
     }
     for (const file of files) {
       const handle = await dir.getFileHandle(file.name, { create: true });
@@ -69,6 +79,30 @@ class FileSystemBackend {
       await writable.write(file.binary ? file.content : new Blob([file.content], { type: "text/plain;charset=utf-8" }));
       await writable.close();
     }
+  }
+
+  async readPaper(dirName) {
+    const dir = await this.root.getDirectoryHandle(dirName);
+    const out = {};
+    for await (const [name, handle] of dir.entries()) {
+      if (handle.kind !== "file") continue;
+      const file = await handle.getFile();
+      const bytes = await file.arrayBuffer();
+      out[name] = /\.(json|md|txt)$/i.test(name) ? new TextDecoder().decode(bytes) : bytes;
+    }
+    return out;
+  }
+
+  async listDirs() {
+    const names = [];
+    for await (const [name, handle] of this.root.entries()) {
+      if (handle.kind === "directory") names.push(name);
+    }
+    return names;
+  }
+
+  async removeDir(dirName) {
+    await this.root.removeEntry(dirName, { recursive: true });
   }
 
   async writeIndex(entries) {
@@ -128,7 +162,8 @@ export class FsSync {
     const files = buildPaperFiles({ doc, model, translations, ocr, chats, vocab, overviews, includePdf });
     const dirName = paperDirName(doc);
     return this.enqueue(async () => {
-      await this.backend.writePaper(dirName, files);
+      // 不 prune：磁盘为主存储时目录里还有结构化 json，镜像只增不删
+      await this.backend.writePaper(dirName, files, { prune: false });
       this.lastError = "";
     });
   }

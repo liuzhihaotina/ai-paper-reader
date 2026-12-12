@@ -158,6 +158,10 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
 
 扩展不能写任意磁盘路径，用 **File System Access API**：`showDirectoryPicker` 选一次目录，句柄存 IndexedDB `fs` store；`FsSync` 串行化写入，每篇 `slug(title)-docId8/` 子文件夹 + 根 `index.json`。文件清单由纯函数 `core/fs-cache.js` 生成（便于单测）。自动同步在 putDoc/翻译/OCR/问答/生词/全文理解后防抖触发；「全量同步」对未打开的论文用 pdf.js 重解析 bytes 再镜像。**权限不跨浏览器会话保留**：本会话首次用户手势自动 `requestPermission` 弹授权泡，无需手动找按钮。后端可注入（`window.__APR_FS_BACKEND__`）供 E2E 断言文件清单。浏览器 IndexedDB 仍是主存储，目录是镜像/知识库出口。
 
+## 8.10 磁盘为主存储（2026-12-12）
+
+`store.js` 门面：默认 idb 后端；`fsPrimary && fs.ready` 切 disk 后端（`DiskStore`）。disk 每篇目录存 `meta.json / paragraphs.json / cache.json(translations+ocr+vectors) / qa.json / vocab.json / overviews.json / paper.pdf`，内存态 + 300ms 防抖落盘（生词立即落盘保证读己写）。`migrateIdbToDisk` 开启时搬旧缓存并清 IDB。镜像 markdown 写入 `prune:false`，不删结构化文件。未选目录时 `pruneIdb(keep=30)` 淘汰最旧。reader/translate/rag 统一改走门面，业务代码不感知后端。E2E 用 sessionStorage 持久化的假后端模拟跨页/跨会话，双模式断言。
+
 ## 9. 风险与后续
 
 - 扫描版 PDF 无文字层：需要 OCR；当前会提示"无文字层"。

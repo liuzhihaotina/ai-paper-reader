@@ -16,7 +16,8 @@ import { createRichRenderer } from "../core/math.js";
 import { FsSync, indexEntry } from "./fs-sync.js";
 import { cacheKey } from "./translate.js";
 import { getDocument } from "../../vendor/pdfjs/pdf.min.mjs";
-import { addVocab, deleteChat, deleteDoc, getChat, getDoc, getFsHandle, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, putChat, putDoc, putOverview, putTranslation, removeVocab } from "../core/db.js";
+import { getFsHandle } from "../core/db.js";
+import { addVocab, attachDisk, deleteChat, deleteDoc, flushStore, getChat, getDoc, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, migrateIdbToDisk, pruneIdb, putChat, putDoc, putModel, putOverview, putTranslation, removeVocab, setCurrentDoc, setMode, currentMode } from "./store.js";
 
 const $ = (id) => document.getElementById(id);
 const md = window.markdownit({ html: false, linkify: true, breaks: true });
@@ -193,6 +194,8 @@ function fillSettings() {
   $("visionApiKeyInput").value = settings.visionApiKey;
   $("fsAuto").checked = settings.fsAuto !== false;
   $("fsIncludePdf").checked = settings.fsIncludePdf === true;
+  $("fsPrimary").checked = settings.fsPrimary === true;
+  $("idbKeepInput").value = String(settings.idbKeep || 30);
   $("temperatureInput").value = String(settings.temperature);
   $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
@@ -219,6 +222,8 @@ async function saveSettings() {
     visionApiKey: $("visionApiKeyInput").value,
     fsAuto: $("fsAuto").checked,
     fsIncludePdf: $("fsIncludePdf").checked,
+    fsPrimary: $("fsPrimary").checked,
+    idbKeep: Number($("idbKeepInput").value),
     temperature: Number($("temperatureInput").value),
     autoOpenPdf: $("autoOpenPdf").checked,
     targetLang: $("targetLangSelect").value,
@@ -325,6 +330,8 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
     $("docTitle").textContent = state.docTitle;
     $("docTitle").title = state.docTitle;
     state.retriever = buildRetriever(model);
+    setCurrentDoc(state.docId);
+    putModel(state.docId, model).catch(() => {});
     setPageIndicator(1, model.pages.length);
     loadOutline(state.docId);
     restoreChat(state.docId);
@@ -346,6 +353,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true } = 
           bytes
         });
         await refreshRecent();
+        if (currentMode() === "idb") pruneIdb(state.settings.idbKeep || 30).catch(() => {});
         scheduleSync();
       } catch (error) {
         console.warn("保存论文失败", error);
@@ -1317,8 +1325,9 @@ function askVision(action) {
 async function refreshFsUi() {
   const saved = await getFsHandle().catch(() => null);
   $("fsStatus").textContent = state.fs.ready
-    ? `同步目录：${state.fs.name}${state.fs.lastError ? `（上次同步失败：${state.fs.lastError}）` : ""}`
+    ? `目录：${state.fs.name} · 主存储：${currentMode() === "disk" ? "磁盘（IndexedDB 仅句柄）" : "浏览器 IndexedDB（磁盘为镜像）"}${state.fs.lastError ? ` · 上次写入失败：${state.fs.lastError}` : ""}`
     : saved ? "已选目录但未授权，点「授权目录」" : "未选择目录（缓存仅在浏览器 IndexedDB）";
+  $("fsMigrate").hidden = !state.fs.ready;
   $("fsRegrant").hidden = state.fs.ready || !saved;
   $("fsSyncAll").hidden = !state.fs.ready;
   $("fsForget").hidden = !saved;
@@ -1411,6 +1420,17 @@ async function syncAllPapers() {
   toast(`知识库同步完成：${docs.length} 篇 → ${state.fs.name}`);
 }
 
+async function applyStorageMode({ migrate = false } = {}) {
+  const wantDisk = state.settings.fsPrimary === true && state.fs.ready;
+  const mode = setMode(wantDisk ? "disk" : "idb");
+  if (mode === "disk" && migrate) {
+    const count = await migrateIdbToDisk();
+    if (count) toast(`已把 ${count} 篇浏览器缓存迁到磁盘`);
+  }
+  await refreshFsUi();
+  return mode;
+}
+
 function bindFs() {
   $("fsPick").addEventListener("click", async () => {
     try {
@@ -1433,6 +1453,8 @@ function bindFs() {
     toast("已取消知识库目录（浏览器缓存保留）");
   });
   $("fsSyncAll").addEventListener("click", () => syncAllPapers().catch((error) => toast(`同步失败：${error.message}`)));
+  $("fsPrimary").addEventListener("change", () => applyStorageMode({ migrate: true }).catch((error) => toast(`切换失败：${error.message}`)));
+  $("fsMigrate").addEventListener("click", () => migrateIdbToDisk().then((n) => toast(n ? `已迁移 ${n} 篇` : "浏览器里没有待迁移缓存")).catch((error) => toast(`迁移失败：${error.message}`)));
 }
 
 function bindSplitter() {
@@ -1531,8 +1553,9 @@ function bindZoom() {
 async function init() {
   await loadSettings();
   state.fs = new FsSync();
+  attachDisk(state.fs);
   await state.fs.restore().catch(() => {});
-  await refreshFsUi();
+  await applyStorageMode({ migrate: true });
   // 句柄权限不跨会话保留：本会话第一次用户手势时自动弹授权，避免手动找按钮
   const autoRegrant = async () => {
     document.removeEventListener("pointerdown", autoRegrant, true);

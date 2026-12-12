@@ -34,6 +34,8 @@
 | 识图能力自动探测 + 主动回落 | ✅ | E2E+真机 | 16x16 红图探测；结论写回设置不再重复探测；真机三路径：DeepSeek 能识图直用 / coder-flash 拒答回落 / qwen-long 400 回落 |
 | 回答公式 KaTeX 渲染 | ✅ | E2E+真机 | 先抽数学占位再 markdown 再回填，下标不被当斜体；代码围栏豁免；真机 35 个 KaTeX 节点 |
 | 知识库目录镜像（D 盘每篇子文件夹） | ✅ | E2E+真机 | File System Access；meta/paragraphs/translations/ocr/qa/vocab/overview + 根 index.json；真机 Kairos qa=1 trans=19 落盘 |
+| 磁盘为主存储（IDB 只留句柄） | ✅ | E2E 双模式 | store.js 门面 idb/disk 双后端；disk 每篇 meta/paragraphs/cache/qa/vocab/overviews.json + paper.pdf；开启时自动迁移 IDB；E2E 断言 IDB 0 篇 |
+| 未选目录时 IDB 自动淘汰 | ✅ | 单测+E2E | 保留最近 idbKeep(默认30) 篇，超出删最旧含其缓存 |
 | 翻译流式上屏 | ⏳ | | 当前批量非流式 |
 | 术语表 / 全文翻译一致性 | ⏳ | | |
 | Zotero / 生词本 Anki 导出 | ⏳ | | CSV 已可手动转 |
@@ -52,6 +54,7 @@
 - 2026-12-11 浮条加 ✕；点空白改 pointerdown（b2d0671）；修复 [hidden] 被 display:flex 覆盖导致浮条关不掉（9597584）。
 - 2026-12-11 页码改输入框回车跳转，越界夹取（15a8674）。
 - 2026-12-11 目录抽屉 + PDF 链接注解层（内部跳页/外部新标签）；Kairos3.2 真机验证（18a2c83）。
+- 2026-12-12 磁盘为主存储（用户"IndexedDB 越看越多还得清理？能直接挂载 D 吗"）：store.js 门面切换 idb/disk 双后端；disk 模式全部数据以 D 盘结构化 json+pdf 为准，IndexedDB 仅句柄；开启 fsPrimary 自动 migrateIdbToDisk 并清 IDB；镜像 markdown 改 prune:false 不删结构化文件；未选目录时 pruneIdb 保留最近 30 篇自动淘汰。E2E 双模式全过（disk 模式断言 paper.pdf/paragraphs.json/cache.json/qa.json 在磁盘且 IDB 0 篇）。真机授权在用户日常 Chrome 完成，自动化独立 profile 授权不互通，故 disk 真机以 E2E 为准。54 单测。
 - 2026-12-12 知识库目录（用户要求缓存存 D:\_tina\tmp\paper_cache、每篇子文件夹形成知识库）：File System Access API 选一次目录、句柄存 IndexedDB(v3 加 fs/overviews store)；每篇子文件夹写 meta.json/paragraphs.md/translations.md/ocr.md/qa.md/vocab.md/overview.md（可选 paper.pdf），根 index.json 汇总计数；自动同步(防抖600ms)+全量同步(重解析未打开论文)；句柄权限不跨会话→本会话首次手势自动弹授权。真机 headed 选目录后同会话问答+章节翻译→qa.md/translations.md 落盘(qa=1 trans=19)。54 单测 + E2E 20 项全过。
 - 2026-12-12 公式渲染（用户"公式渲染不行"截图）：vendor KaTeX 0.18.7(MIT)；core/math.js createRichRenderer 先抽 $$/$/\[\]/\(\) 占位→markdown→回填 KaTeX（代码围栏内 $ 豁免，KaTeX 抛错降级 code）；理解/问答/全文答案与历史恢复统一走 renderRich。真机框选 Kairos 式(1) 渲染 35 个 KaTeX 节点。49 单测 + E2E 19 项全过。
 - 2026-12-12 422 二层根因与自愈（用户第二张截图）：聊天协议选 anthropic 但 Base URL 是兼容接口时，文本块能过、图片块 422。新增 effectiveKind 按主机纠正线上协议；形状类报错（unknown variant/deserialize）自动换协议形状重试（URL 随之切换）；聊天 200 但拒答"看不到图"时清屏（restart 消息）回落视觉并纠正结论。真机：anthropic+百炼兼容+qwen-flash 拒答 → 回落 qwen3-vl-plus 公式解释成功、结论纠正。43 单测 + E2E 19 项全过。

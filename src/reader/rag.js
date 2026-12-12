@@ -6,7 +6,7 @@ import { queryKeywordsMessages } from "../core/context.js";
 import { researchParagraphs } from "../core/paragraphs.js";
 import { isEmbedReady } from "../core/settings.js";
 import { hashString } from "../core/text.js";
-import { getVector, putVector } from "../core/db.js";
+import { getVector, putVector } from "./store.js";
 
 export function buildRetriever(model) {
   const chunks = buildChunks(researchParagraphs(model.paragraphs || []));

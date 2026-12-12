@@ -1,7 +1,7 @@
 /** 全文翻译：按章节小批量请求，逐段落 IndexedDB，可中断、可复用。 */
 
 import { parseNumberedTranslations, translateMessages } from "../core/context.js";
-import { getTranslation, putTranslation } from "../core/db.js";
+import { getTranslation, putTranslation } from "./store.js";
 import { hashString } from "../core/text.js";
 
 const BATCH = 4;

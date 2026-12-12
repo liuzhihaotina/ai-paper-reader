@@ -32,6 +32,7 @@
 | 翻译按章节/页码范围 | ✅ | E2E+真机 | Kairos Introduction p.4–6 共 19 段 24.8s；段落缓存复用 |
 | 视觉接口独立 Base URL/Key/协议 | ✅ | E2E+真机 | 留空回落聊天配置；跨厂商真机验证 |
 | 识图能力自动探测 + 主动回落 | ✅ | E2E+真机 | 16x16 红图探测；结论写回设置不再重复探测；真机三路径：DeepSeek 能识图直用 / coder-flash 拒答回落 / qwen-long 400 回落 |
+| 框选讲图 + 图文并茂渲染 | ✅ | E2E+真机 | 讲图动作默认；SVG 白名单消毒内联、HTML 无脚本沙箱 iframe、表格/KaTeX；真机 Figure 5 讲解+自绘 SVG |
 | 回答公式 KaTeX 渲染 | ✅ | E2E+真机 | 先抽数学占位再 markdown 再回填，下标不被当斜体；代码围栏豁免；真机 35 个 KaTeX 节点 |
 | 知识库目录镜像（D 盘每篇子文件夹） | ✅ | E2E+真机 | File System Access；meta/paragraphs/translations/ocr/qa/vocab/overview + 根 index.json；真机 Kairos qa=1 trans=19 落盘 |
 | 磁盘为主存储（IDB 只留句柄） | ✅ | E2E 双模式 | store.js 门面 idb/disk 双后端；disk 每篇 meta/paragraphs/cache/qa/vocab/overviews.json + paper.pdf；开启时自动迁移 IDB；E2E 断言 IDB 0 篇 |
@@ -57,6 +58,7 @@
 - 2026-12-11 浮条加 ✕；点空白改 pointerdown（b2d0671）；修复 [hidden] 被 display:flex 覆盖导致浮条关不掉（9597584）。
 - 2026-12-11 页码改输入框回车跳转，越界夹取（15a8674）。
 - 2026-12-11 目录抽屉 + PDF 链接注解层（内部跳页/外部新标签）；Kairos3.2 真机验证（18a2c83）。
+- 2026-12-12 框选讲图+富讲解（用户新需求）：vision 默认动作改 figure（讲图 prompt：子图/坐标轴/图例/趋势/支撑论点）；RICH_HINT 注入 vision/selection/qa/overview 系统提示，鼓励 ```svg/```html/表格/$公式$；core/sanitize.js SVG 白名单(去 script/on*/javascript:/外部 href/foreignObject, ≤3000 节点)+htmlSandboxDoc；renderRich 先抽 svg/html 围栏与裸 svg 再抽数学再 markdown 再回填；iframe sandbox="" 无脚本。E2E 断言 SVG 消毒/iframe sandbox/表格/KaTeX；真机 Kairos Figure 5 讲图输出 1 SVG+4 表格+13 KaTeX。bump 0.4.0，59 单测。
 - 2026-12-12 历史条目免下载（用户"点历史显示正在下载"）：原 findBySource 仅精确匹配 meta.source，老缓存无该字段→落空去下载。改多级匹配 source→arxivIdOf→basenameOf(fileName)，命中后 setSource 回填；单测覆盖老缓存无 source 命中；E2E 断言同 URL 二次打开不增下载。bump 0.3.2，57 单测。
 - 2026-12-12 配置自动保存（用户"每次打开新页面继承上一次"）：原仅「保存设置」写盘→改 input/change 400ms 防抖自动写 chrome.storage.local；fsPrimary/chatCanSee/预设切换即时落盘；E2E 断言新标签继承模型名。另：历史/标签标题显示论文名(f66162d)。
 - 2026-12-12 同文唯一文件夹（用户"D盘好多副本"）：根因每次打开随机 docId→新目录。改 contentId=SHA-256(bytes) 前32位；DiskStore.flush 复用已有目录（标题变也不另建）；mergeDuplicates 按内容哈希分组合并 qa/译文/生词/overview 后删副本（无 pdf 的旧镜像按标题→哈希映射归组）；设置加「合并重复文件夹」；离线脚本 scripts/dedupe-paper-cache.mjs（dry-run/--apply）真机把 D 盘 15 目录合并为 2 篇并重建 index.json。E2E 双模式断言同篇二次打开不新建目录/IDB 记录。55 单测。

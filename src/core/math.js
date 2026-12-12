@@ -6,25 +6,41 @@
 
 const MATH_RE = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^$\n]+?)\$/g;
 const FENCE_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g;
+const RICH_FENCE_RE = /```(svg|html)[^\n]*\n([\s\S]*?)```/gi;
+const RAW_SVG_RE = /<svg[\s\S]*?<\/svg>/gi;
 
-export function createRichRenderer({ markdown, katex }) {
+/**
+ * 富讲解渲染：SVG 示意图 / HTML 排版 / 数学公式 / Markdown。
+ * SVG 白名单消毒后内联；HTML 进无脚本沙箱 iframe；公式 KaTeX。
+ * 顺序：先抽富块与数学占位 → markdown → 回填，避免下标/标签被 markdown 破坏。
+ */
+export function createRichRenderer({ markdown, katex, sanitizeSvg, htmlSandboxDoc }) {
   return function renderRich(text) {
     const source = String(text ?? "");
     const math = [];
-    const stash = (tex, display) => {
+    const rich = [];
+    const stashMath = (tex, display) => {
       math.push({ tex: tex.trim(), display });
       return `@@MATH${math.length - 1}@@`;
     };
+    const stashRich = (kind, content) => {
+      rich.push({ kind, content });
+      return `\n\n@@RICH${rich.length - 1}@@\n\n`;
+    };
 
-    // 代码块原样保留，其余段抽数学
+    // 1) 抽 svg/html 围栏与裸 svg
+    let staged = source.replace(RICH_FENCE_RE, (m, kind, body) => stashRich(kind.toLowerCase(), body));
+    staged = staged.replace(RAW_SVG_RE, (m) => stashRich("svg", m));
+
+    // 2) 其余代码块原样保留，段内抽数学
     let protectedSource = "";
     let last = 0;
-    for (const match of source.matchAll(FENCE_RE)) {
-      protectedSource += source.slice(last, match.index).replace(MATH_RE, (m, a, b, c, d) => stash(a ?? b ?? c ?? d, Boolean(a || b)));
+    for (const match of staged.matchAll(FENCE_RE)) {
+      protectedSource += staged.slice(last, match.index).replace(MATH_RE, (m, a, b, c, d) => stashMath(a ?? b ?? c ?? d, Boolean(a || b)));
       protectedSource += match[0];
       last = match.index + match[0].length;
     }
-    protectedSource += source.slice(last).replace(MATH_RE, (m, a, b, c, d) => stash(a ?? b ?? c ?? d, Boolean(a || b)));
+    protectedSource += staged.slice(last).replace(MATH_RE, (m, a, b, c, d) => stashMath(a ?? b ?? c ?? d, Boolean(a || b)));
 
     let html = markdown.render(protectedSource);
     html = html.replace(/@@MATH(\d+)@@/g, (m, index) => {
@@ -35,6 +51,16 @@ export function createRichRenderer({ markdown, katex }) {
       } catch {
         return `<code>${item.tex}</code>`;
       }
+    });
+    html = html.replace(/(<p>)?@@RICH(\d+)@@(<\/p>)?/g, (m, open, index, close) => {
+      const item = rich[Number(index)];
+      if (!item) return m;
+      if (item.kind === "svg") {
+        const safe = sanitizeSvg ? sanitizeSvg(item.content) : "";
+        return safe || `<pre>${item.content.replace(/</g, "&lt;")}</pre>`;
+      }
+      const doc = htmlSandboxDoc ? htmlSandboxDoc(item.content) : item.content;
+      return `<iframe class="apr-html" sandbox="" srcdoc="${doc.replace(/"/g, "&quot;")}" title="AI 生成的排版片段"></iframe>`;
     });
     return html;
   };

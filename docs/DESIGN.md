@@ -162,6 +162,13 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
 
 `store.js` 门面：默认 idb 后端；`fsPrimary && fs.ready` 切 disk 后端（`DiskStore`）。disk 每篇目录存 `meta.json / paragraphs.json / cache.json(translations+ocr+vectors) / qa.json / vocab.json / overviews.json / paper.pdf`，内存态 + 300ms 防抖落盘（生词立即落盘保证读己写）。`migrateIdbToDisk` 开启时搬旧缓存并清 IDB。镜像 markdown 写入 `prune:false`，不删结构化文件。未选目录时 `pruneIdb(keep=30)` 淘汰最旧。reader/translate/rag 统一改走门面，业务代码不感知后端。E2E 用 sessionStorage 持久化的假后端模拟跨页/跨会话，双模式断言。
 
+## 8.11 讲图与富讲解渲染（2026-12-12，0.4.0）
+
+- 框选默认动作 `figure`：prompt 要求按子图/坐标轴/图例/趋势逐块讲，并说明支撑哪个论点；chips 保留拆公式/解释/翻译/审稿。
+- `RICH_HINT` 注入 vision/selection/qa/overview 系统提示：鼓励 ```svg 示意图、```html 静态排版、表格、$公式$。
+- 渲染管线 `createRichRenderer`：先抽 svg/html 围栏与裸 `<svg>` → 再抽数学占位（代码围栏豁免）→ markdown → 回填。SVG 经 `sanitizeSvg` 白名单（绘图标签≤3000 节点，去 script/foreignObject/on*/javascript:/外部 href），HTML 进 `sandbox=""` iframe（无脚本、无同源），二者都不给 XSS 面。
+- 真机：Kairos Figure 5 讲图输出 1 个自绘 SVG + 4 表格 + 13 KaTeX；E2E 断言消毒与 sandbox。
+
 ## 9. 风险与后续
 
 - 扫描版 PDF 无文字层：需要 OCR；当前会提示"无文字层"。

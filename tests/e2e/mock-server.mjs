@@ -107,7 +107,25 @@ function answerFor(body, { refuseVision = false } = {}) {
     return "We propose the Transformer based solely on attention mechanisms.\n\nScaled dot-product attention computes weights over values.";
   }
   if (hasImage && system.includes("框选")) {
-    return "图里是 scaled dot-product attention 的公式：$$\\mathrm{Attn}(Q,K,V)=\\mathrm{softmax}\\left(\\frac{QK^{\\top}}{\\sqrt{d_k}}\\right)V$$ 行内如 $d_k$ 与 $J_H$。缩放是为了防止点积过大让 softmax 梯度消失。";
+    return [
+      "## 图在证明什么",
+      "该图对比 scaled dot-product 注意力的权重分布，支撑缩放稳定训练的论点。",
+      "",
+      "| 配置 | BLEU | 抖动 |",
+      "| --- | --- | --- |",
+      "| 无缩放 | 27.1 | 高 |",
+      "| 有缩放 | 28.4 | 低 |",
+      "",
+      "$$\\mathrm{Attn}(Q,K,V)=\\mathrm{softmax}\\left(\\frac{QK^{\\top}}{\\sqrt{d_k}}\\right)V$$",
+      "",
+      "```svg",
+      "<svg viewBox=\"0 0 200 80\" onload=\"alert(1)\"><script>alert(2)</script><rect x=\"10\" y=\"10\" width=\"80\" height=\"30\" fill=\"#0f766e\"/><text x=\"100\" y=\"30\">缩放后</text></svg>",
+      "```",
+      "",
+      "```html",
+      "<figure><table><tr><th>项</th><th>值</th></tr><tr><td>d_k</td><td>64</td></tr></table><figcaption>表 1</figcaption></figure>",
+      "```"
+    ].join("\n");
   }
   if (system.includes("学术论文翻译器")) {
     const count = (user.match(/\[\[(\d+)\]\]/g) || []).length || 1;

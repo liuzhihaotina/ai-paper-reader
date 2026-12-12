@@ -79,6 +79,8 @@ async function main() {
   const page = await browser.newPage();
   if (process.env.APR_DISK) await page.evaluateOnNewDocument(() => { window.__APR_DISK__ = true; });
   await page.evaluateOnNewDocument(() => {
+    // 沙箱 iframe 里 sessionStorage 不可读：跳过注入
+    try { sessionStorage.getItem("apr-probe"); } catch { return; }
     // 内存后端 + sessionStorage 持久化，模拟真实磁盘跨页面/跨会话
     const load = () => {
       const raw = sessionStorage.getItem("aprfs");
@@ -341,8 +343,20 @@ async function main() {
   if (!probeRequest) throw new Error("没有先探测聊天模型识图能力");
   const learned = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
   if (learned.chatVisionFailed !== true) throw new Error("探测结论没有写回设置");
+  await page.waitForFunction(() => document.querySelector("#stopUnderstand").hidden, { timeout: 30000 });
   const katexCount = await page.$$eval("#understandAnswer .katex", (nodes) => nodes.length);
-  if (katexCount < 2) throw new Error(`公式没有渲染成 KaTeX（${katexCount}）`);
+  if (katexCount < 1) throw new Error(`公式没有渲染成 KaTeX（${katexCount}）`);
+  const svgInfo = await page.evaluate(() => {
+    const svg = document.querySelector("#understandAnswer svg.apr-svg");
+    if (!svg) return null;
+    return { hasScript: !!svg.querySelector("script"), hasOnload: svg.hasAttribute("onload"), rect: !!svg.querySelector("rect") };
+  });
+  if (!svgInfo || svgInfo.hasScript || svgInfo.hasOnload || !svgInfo.rect) throw new Error(`SVG 渲染/消毒不对：${JSON.stringify(svgInfo)}`);
+  const sandbox = await page.$eval("#understandAnswer iframe.apr-html", (n) => n.getAttribute("sandbox")).catch(() => null);
+  if (sandbox === null) throw new Error("HTML 片段没有进沙箱 iframe");
+  if (sandbox !== "") throw new Error(`iframe sandbox 应为空串：${sandbox}`);
+  const tableCells = await page.$$eval("#understandAnswer table td", (n) => n.length);
+  if (tableCells < 2) throw new Error("markdown 表格没渲染");
   log("框选公式 → 自动探测失败回落视觉接口通过 + KaTeX 渲染");
 
   // 4.6 扫描版 OCR：把第 1 页canvas转成纯图片 PDF，走 OCR 流程

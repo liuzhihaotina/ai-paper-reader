@@ -41,7 +41,16 @@ export function wordMessages({ word, sentence, paragraph, section, page, paper, 
   ];
 }
 
+const RICH_HINT = `
+呈现形式（图文并茂）：
+- 用 Markdown 组织：小标题、列表、表格对比；
+- 公式用 $…$ / $$…$$；
+- 需要示意图/流程/结构时，输出 \`\`\`svg 代码块（简洁矢量图，含中文标注，viewBox 齐全，不要脚本）；
+- 需要复杂排版/卡片/对比表时可用 \`\`\`html 代码块（仅静态标签，无脚本）；
+- 不要输出整页 HTML 文档，只输出片段。`;
+
 const SELECTION_TASKS = {
+  figure: "讲解这张图：先一句话说明图想证明什么；再按子图/坐标轴/图例/曲线逐块解释（含义、单位、趋势、关键数值）；最后说明它支撑了论文的哪个论点、有何局限。若图中有公式或表格一并解释。",
   translate: "把这段原文翻译成准确、通顺的中文。公式、变量名、引用编号保持原样，不要解释。",
   explain: "用中文解释这段在说什么。先给一句话结论，再拆解关键概念、假设和逻辑关系。术语保留英文原词。",
   simplify: "把这段改写成中文大白话，面向刚进入这个领域的研究生。允许打比方，但不要牺牲准确性。",
@@ -53,7 +62,7 @@ export function selectionMessages({ action = "explain", text, paper, page, secti
   const task = SELECTION_TASKS[action] || SELECTION_TASKS.explain;
   const system = `${READER_ROLE}
 ${task}
-输出 Markdown，简洁分段，不要复述整段原文。`;
+输出 Markdown，简洁分段，不要复述整段原文。${RICH_HINT}`;
   const context = [paperHeader(paper), `位置：第 ${page || "?"} 页${section ? ` · ${section}` : ""}`]
     .filter(Boolean).join("\n");
   const around = paragraph && paragraph !== text ? `\n\n所在段落（供理解上下文）：${truncate(paragraph, 1600)}` : "";
@@ -69,7 +78,7 @@ export function qaMessages({ question, paper, chunks = [], history = [] }) {
 - 优先使用"检索到的原文片段"，必要时引用摘要和章节结构；
 - 每个关键结论后标注来源页码，格式如 [p.7]；
 - 如果片段不足以回答，直接说明缺什么证据，并指出应看哪一节；
-- 用中文回答，术语首次出现时保留英文。`;
+- 用中文回答，术语首次出现时保留英文。${RICH_HINT}`;
   const excerpts = chunks.length
     ? `检索到的原文片段：\n${chunksToContext(chunks)}`
     : "（本次没有检索到原文片段，只能依据摘要和章节结构回答，请明确说明这一点。）";
@@ -97,7 +106,7 @@ export function overviewMessages({ task = "summary", paper, chunks = [] }) {
   const spec = OVERVIEW_TASKS[task] || OVERVIEW_TASKS.summary;
   const system = `${READER_ROLE}
 ${spec.ask}
-输出 Markdown；引用页码格式 [p.N]；不要泛泛而谈，尽量给出论文中的具体证据。`;
+输出 Markdown；引用页码格式 [p.N]；不要泛泛而谈，尽量给出论文中的具体证据。${RICH_HINT}`;
   return [
     { role: "system", content: system },
     {
@@ -162,11 +171,11 @@ export function ocrMessages({ image }) {
 
 /** 框选区域（公式/图表）→ 多模态解释。 */
 export function visionMessages({ action = "formula", image, paper, page, section }) {
-  const task = SELECTION_TASKS[action] || SELECTION_TASKS.formula;
+  const task = SELECTION_TASKS[action] || SELECTION_TASKS.figure;
   const system = `${READER_ROLE}
-用户从论文 PDF 里框选了一块区域（公式、图表或排版复杂的段落），截图附在消息里。
+用户从论文 PDF 里框选了一块区域（图、公式或排版复杂的段落），截图附在消息里。
 ${task}
-先说明你从图里看到了什么，再展开。看不清的部分明确说看不清，不要猜。`;
+先说明你从图里看到了什么，再展开。看不清的部分明确说看不清，不要猜。${RICH_HINT}`;
   const context = [paperHeader(paper), `位置：第 ${page || "?"} 页${section ? ` · ${section}` : ""}`]
     .filter(Boolean).join("\n");
   return [

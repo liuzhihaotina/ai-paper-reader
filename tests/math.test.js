@@ -4,7 +4,12 @@ import { createRichRenderer } from "../src/core/math.js";
 
 const fakeMarkdown = { render: (t) => `<p>${t.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>` };
 const fakeKatex = { renderToString: (tex, opt) => `<span class="katex" data-display="${opt.displayMode}">${tex}</span>` };
-const render = createRichRenderer({ markdown: fakeMarkdown, katex: fakeKatex });
+const render = createRichRenderer({
+  markdown: fakeMarkdown,
+  katex: fakeKatex,
+  sanitizeSvg: (t) => `<svg class="apr-svg" data-sanitized="1">${t.replace(/<\/?svg>/g, "")}</svg>`,
+  htmlSandboxDoc: (t) => `<html><body>${t}</body></html>`
+});
 
 test("块级与行内公式抽占位后回填，下标不被 markdown 破坏", () => {
   const html = render("前 $$J_H(x)$$ 中 $d_k$ 后");
@@ -32,4 +37,18 @@ test("KaTeX 抛错时降级为 code", () => {
 
 test("无数学公式时原样走 markdown", () => {
   assert.equal(render("普通 **文本**"), fakeMarkdown.render("普通 **文本**"));
+});
+
+test("svg/html 围栏与裸 svg 抽占位回填", () => {
+  const html = render('前\n```svg\n<svg><rect/></svg>\n```\n中\n```html\n<b>x</b>\n```\n后 <svg><circle/></svg>');
+  assert.match(html, /data-sanitized="1"/);
+  assert.match(html, /<iframe class="apr-html" sandbox=""/);
+  assert.ok(!html.includes("@@RICH"));
+  assert.ok(!html.includes("```"));
+});
+
+test("普通代码围栏不被当富块", () => {
+  const html = render("```js\nconst a = 1;\n```");
+  assert.match(html, /const a = 1;/);
+  assert.ok(!html.includes("iframe"));
 });

@@ -182,11 +182,18 @@ export function buildChatBody({ kind, model, messages, stream = false, temperatu
 
 export function buildChatRequest(options) {
   const kind = options.kind || "openai";
+  const body = buildChatBody({ ...options, kind });
+  // 发送前兜底：任何路径漏转换的图片块，在这里按目标协议再归一一次（幂等）
+  if (kind === "openai" && Array.isArray(body.messages)) {
+    body.messages = body.messages.map((m) => ({ ...m, content: normalizeContent("openai", m.content) }));
+  } else if (kind === "anthropic" && Array.isArray(body.messages)) {
+    body.messages = body.messages.map((m) => ({ ...m, content: normalizeContent("anthropic", m.content) }));
+  }
   return {
     url: chatUrl(options),
     method: "POST",
     headers: buildHeaders({ kind, apiKey: options.apiKey }),
-    body: buildChatBody({ ...options, kind })
+    body
   };
 }
 

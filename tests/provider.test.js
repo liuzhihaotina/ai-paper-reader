@@ -124,3 +124,11 @@ test("effectiveKind 纠正主机错配 + 形状报错判定", async () => {
   assert.equal(flipKind("openai"), "anthropic");
   assert.equal(flipKind("anthropic"), "openai");
 });
+
+test("buildChatRequest 发送前兜底归一（幂等）", () => {
+  const raw = [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "QUJD" } }] }];
+  const req = buildChatRequest({ kind: "openai", baseUrl: "https://x/v1", apiKey: "k", model: "m", messages: raw });
+  assert.equal(req.body.messages[0].content[0].type, "image_url");
+  const again = buildChatRequest({ kind: "openai", baseUrl: "https://x/v1", apiKey: "k", model: "m", messages: req.body.messages });
+  assert.equal(again.body.messages[0].content[0].image_url.url, "data:image/png;base64,QUJD");
+});

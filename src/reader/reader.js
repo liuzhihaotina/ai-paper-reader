@@ -159,6 +159,7 @@ async function loadSettings() {
 
 function fillSettings() {
   const settings = state.settings;
+  $("versionLine").textContent = `扩展版本 ${chrome.runtime.getManifest().version}（若与仓库最新不符，请在 chrome://extensions 点刷新）`;
   const preset = $("presetSelect");
   if (!preset.options.length) {
     for (const option of PRESET_OPTIONS) {

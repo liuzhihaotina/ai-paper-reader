@@ -539,6 +539,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .auto-note { color: var(--muted); font-size: 12px; margin-top: 8px; }
 .cache-note { color: var(--muted); font-size: 12px; margin-top: 8px; }
 .cache-note .link-btn { color: var(--accent-ink); font-weight: 600; }
+.regen-btn { margin-left: auto; color: var(--accent-ink); font-weight: 600; }
 .answer pre.ascii-art {
   overflow-x: hidden; overflow-y: auto;
   line-height: 1.25; letter-spacing: 0;

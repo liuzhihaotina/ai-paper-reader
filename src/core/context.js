@@ -173,7 +173,9 @@ export function ocrMessages({ image }) {
 
 /** 框选区域（公式/图表）→ 多模态解释。 */
 export function visionMessages({ action = "interpret", image, paper, page, section, chunks = [] }) {
-  const task = SELECTION_TASKS[action] || SELECTION_TASKS.interpret;
+  const task = action === "recreate"
+    ? "把这张图复原为中文版：用 \`\`\`svg 代码块重绘原图（保持子图布局/坐标轴/刻度/图例/曲线趋势/表格数值/编号），仅把图中英文文字替换为准确中文术语，保留必要英文缩写。不要讲解、不要分析、不要额外文字，只输出 SVG（如原图信息不足以复原某部分，在 SVG 内用中文标注「原图不清」）。"
+    : (SELECTION_TASKS[action] || SELECTION_TASKS.interpret);
   const system = `${READER_ROLE}
 用户从论文 PDF 里框选了一块区域（图、公式或排版复杂的段落），截图附在消息里。
 ${task}

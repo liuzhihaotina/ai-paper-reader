@@ -691,6 +691,32 @@ async function main() {
   if (mock.requests.length <= reqBefore) throw new Error("重新生成没有调用模型");
   log("解读缓存 + 显式重新生成通过");
 
+  // 4.21 复原中文图：独立标签，只输出 SVG 重绘不讲解
+  const rcPage = await browser.newPage();
+  await rcPage.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
+  await rcPage.evaluate(async (baseUrl) => {
+    await chrome.storage.local.clear();
+    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, chatVisionFailed: false, visionModel: "", embedEnabled: false } });
+  }, mock.baseUrl);
+  await rcPage.reload({ waitUntil: "domcontentloaded" });
+  await (await rcPage.$("#fileInput")).uploadFile(pdfPath);
+  await rcPage.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  await rcPage.click("#cropBtn");
+  const rcPane = await (await rcPage.$("#pdfPane")).boundingBox();
+  await rcPage.mouse.move(rcPane.x + 120, rcPane.y + 260);
+  await rcPage.mouse.down();
+  await rcPage.mouse.move(rcPane.x + 420, rcPane.y + 330, { steps: 6 });
+  await rcPage.mouse.up();
+  await rcPage.waitForFunction(() => document.querySelector("#understandAnswer").textContent.length > 20, { timeout: 30000 });
+  await rcPage.evaluate(() => { [...document.querySelectorAll("#ctxActions .chip")].find((c) => c.textContent === "复原中文图")?.click(); });
+  await rcPage.waitForFunction(() => document.querySelector("#understandAnswer svg.apr-svg"), { timeout: 30000 });
+  const recreateText = await rcPage.$eval("#understandAnswer", (n) => n.textContent);
+  if (/图在证明什么|逐块|支撑论文/.test(recreateText)) throw new Error("复原模式混入讲解");
+  const regenVisible = await rcPage.$eval("#regenVision", (n) => !n.hidden);
+  if (!regenVisible) throw new Error("重新解读按钮不可见");
+  await rcPage.close();
+  log("复原中文图 + 独立重新解读按钮通过");
+
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();
   online.on("pageerror", (error) => pageErrors.push(`online: ${error.message}`));

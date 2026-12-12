@@ -286,6 +286,10 @@ function toggleStopButtons() {
   $("qaSubmit").hidden = busy(state.qaAnswerEl);
 }
 
+function bindRegen() {
+  $("regenVision").addEventListener("click", () => askVision(state.ctx?.action || "interpret", true));
+}
+
 function bindContinue() {
   document.addEventListener("click", (event) => {
     const regen = event.target.closest("[data-regen]");
@@ -648,6 +652,7 @@ async function openUrl(raw) {
 /* ---------------- 理解：词 / 选区 ---------------- */
 
 function showContextCard({ kind, title, page, section, sentence }) {
+  $("regenVision").hidden = kind !== "vision";
   $("ctxThumb").hidden = true;
   $("ctxCard").hidden = false;
   $("ctxEmpty").hidden = true;
@@ -1516,10 +1521,10 @@ function runVision({ page, image, dataUrl }) {
   $("ctxThumb").hidden = false;
   setChips([
     { label: "解读", action: "interpret", title: "结构化全面解读：判类型→逐块讲→支撑论点/局限", onClick: () => askVision("interpret") },
-    { label: "翻译图中文字", action: "translate", onClick: () => askVision("translate") },
-    { label: "审稿视角", action: "critique", onClick: () => askVision("critique") },
-    { label: "重新生成", action: "regen", title: "忽略缓存重新调用模型", onClick: () => askVision(state.ctx?.action || "interpret", true) }
+    { label: "复原中文图", action: "recreate", title: "SVG 重绘原图, 仅英译中, 不讲解", onClick: () => askVision("recreate") },
+    { label: "审稿视角", action: "critique", onClick: () => askVision("critique") }
   ]);
+  $("regenVision").hidden = false;
   $("followupForm").hidden = false;
   $("followupInput").placeholder = "结合这张图追问…";
   if (!isVisionReady(state.settings)) return showModelHint($("understandAnswer"));
@@ -1544,7 +1549,7 @@ async function askVision(action, force = false) {
       const container = $("understandAnswer");
       container.innerHTML = renderRich(cached);
       fitAsciiArt(container);
-      container.insertAdjacentHTML("beforeend", `<p class="muted cache-note">命中缓存解读，未重新调用模型。<button class="link-btn" data-regen="1">重新生成</button></p>`);
+      container.insertAdjacentHTML("beforeend", `<p class="muted cache-note">命中缓存解读，未重新调用模型。<button class="link-btn" data-regen="1">重新解读</button></p>`);
       state.lastText.set(container, cached);
       state.lastMsgs.set(container, []);
       state.lastOpts.set(container, { target: "vision", tools: toolsFor("vision") });
@@ -1840,6 +1845,7 @@ async function init() {
   bindPageInput();
   bindToc();
   bindStop();
+  bindRegen();
   bindContinue();
   bindVocab();
   bindKeys();

@@ -79,3 +79,16 @@ test("带图片的聊天请求体", () => {
   const gem = buildChatRequest({ kind: "gemini", baseUrl: "https://g", apiKey: "k", model: "m", messages });
   assert.equal(gem.body.contents[0].parts[1].inline_data.mime_type, "image/jpeg");
 });
+
+test("识图探测：拒答与视觉报错判定", async () => {
+  const { looksLikeRefusal, looksLikeVisionError, probeMessages } = await import("../src/core/vision-probe.js");
+  assert.equal(looksLikeRefusal("Red"), false);
+  assert.equal(looksLikeRefusal("红色"), false);
+  assert.equal(looksLikeRefusal("I cannot view images."), true);
+  assert.equal(looksLikeRefusal("抱歉，我无法查看图片"), true);
+  assert.equal(looksLikeRefusal(""), true);
+  assert.equal(looksLikeVisionError("model does not support image input"), true);
+  assert.equal(looksLikeVisionError("rate limit exceeded"), false);
+  const messages = probeMessages();
+  assert.equal(messages[0].content[1].type, "image");
+});

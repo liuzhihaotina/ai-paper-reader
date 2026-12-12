@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import { resetDbForTests, addVocab, deleteChat, getChat, getDoc, getTranslation, getVector, listDocs, listVocab, putChat, putDoc, putTranslation, putVector, removeVocab } from "../src/core/db.js";
-import { DEFAULT_SETTINGS, isChatReady, isEmbedReady, isVisionReady, normalizeSettings, withPreset } from "../src/core/settings.js";
+import { DEFAULT_SETTINGS, isChatReady, isEmbedReady, isVisionReady, normalizeSettings, visionCustom, visionTarget, withPreset } from "../src/core/settings.js";
 import { bilingualMarkdown, translationFilename, vocabCsv } from "../src/core/export.js";
 import { isPaperUrl, normalizePdfUrl } from "../src/core/url.js";
 
@@ -17,8 +17,33 @@ test("设置：预设、夹取、就绪判断", () => {
   assert.equal(isChatReady({ baseUrl: "https://api.x/v1", model: "m", apiKey: "k" }), true);
   assert.equal(isEmbedReady({ ...DEFAULT_SETTINGS, embedEnabled: true, embedModel: "e", embedApiKey: "k" }), true);
   assert.equal(isVisionReady({ baseUrl: "https://api.x/v1", model: "m", apiKey: "k", visionModel: "vl" }), true);
-  assert.equal(isVisionReady({ baseUrl: "https://api.x/v1", model: "m", apiKey: "k", visionModel: "" }), false);
+  assert.equal(isVisionReady({ baseUrl: "https://api.x/v1", model: "m", apiKey: "k", visionModel: "" }), true);
+  assert.equal(isVisionReady({ baseUrl: "", model: "" }), false);
 });
+
+test("visionTarget：自动探测语义 / 已确认能 / 已确认不能 / 自定义接口", () => {
+  const chat = { baseUrl: "https://chat/v1", model: "text-model", apiKey: "ck", kind: "openai" };
+  // 未知 → 先按聊天（SW 会探测）
+  assert.equal(visionTarget(chat).source, "chat");
+  // 已确认能识图
+  assert.equal(visionTarget({ ...chat, chatCanSee: true }).model, "text-model");
+  // 已确认不能 → 自定义视觉
+  const failed = visionTarget({ ...chat, chatVisionFailed: true, visionModel: "vl", visionBaseUrl: "https://vis/v1", visionApiKey: "vk", visionKind: "gemini" });
+  assert.equal(failed.source, "vision");
+  assert.equal(failed.baseUrl, "https://vis/v1");
+  assert.equal(failed.kind, "gemini");
+  // 已确认不能且无视觉 → null
+  assert.equal(visionTarget({ ...chat, chatVisionFailed: true }), null);
+  // 自定义接口留空回落聊天凭据
+  const custom = visionCustom({ ...chat, visionModel: "vl" });
+  assert.equal(custom.baseUrl, "https://chat/v1");
+  assert.equal(custom.apiKey, "ck");
+  assert.equal(visionCustom(chat), null);
+  // 聊天不可用时直接用自定义
+  assert.equal(visionTarget({ baseUrl: "", model: "", visionModel: "vl", visionBaseUrl: "https://vis/v1", visionApiKey: "vk" }).source, "vision");
+  // 本地接口可无 key
+  assert.ok(visionTarget({ baseUrl: "http://127.0.0.1:11434/v1", model: "llava" }));
+});;
 
 test("导出：双语 Markdown 分页", () => {
   const text = bilingualMarkdown({

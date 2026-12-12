@@ -5,7 +5,8 @@
 
 import { buildChatRequest, buildHeaders, consumeSse, embeddingUrl, extractDelta, extractError, extractEmbedding, modalEmbeddingUrl } from "../core/provider.js";
 import { isPaperUrl } from "../core/url.js";
-import { DEFAULT_SETTINGS, normalizeSettings } from "../core/settings.js";
+import { DEFAULT_SETTINGS, normalizeSettings, visionCustom } from "../core/settings.js";
+import { looksLikeRefusal, looksLikeVisionError, probeMessages } from "../core/vision-probe.js";
 
 const inflight = new Map();
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
@@ -85,15 +86,29 @@ async function runChat(message, controller, port) {
   const { id } = message;
   try {
     const settings = await readSettings();
-    if (!settings.baseUrl || !settings.model) {
+    let endpoint = {
+      kind: settings.kind,
+      baseUrl: settings.baseUrl,
+      apiKey: settings.apiKey,
+      model: message.model || settings.model
+    };
+    if (message.target === "vision") {
+      const resolved = await resolveVision(settings, port);
+      if (!resolved) {
+        post(port, { type: "error", id, message: "聊天模型不支持识图，且没有可用的视觉模型：请在设置里填写视觉模型（可单独配接口）。" });
+        return;
+      }
+      endpoint = resolved;
+    }
+    if (!endpoint.baseUrl || !endpoint.model) {
       post(port, { type: "error", id, message: "还没有配置模型接口，请在侧栏「设置」里填写 Base URL 与模型名。" });
       return;
     }
     const request = buildChatRequest({
-      kind: settings.kind,
-      baseUrl: settings.baseUrl,
-      apiKey: settings.apiKey,
-      model: message.model || settings.model,
+      kind: endpoint.kind,
+      baseUrl: endpoint.baseUrl,
+      apiKey: endpoint.apiKey,
+      model: endpoint.model,
       messages: message.messages || [],
       stream: message.stream !== false,
       temperature: message.temperature ?? settings.temperature,
@@ -119,7 +134,7 @@ async function runChat(message, controller, port) {
     const streaming = message.stream !== false;
     if (!streaming) {
       const json = await response.json();
-      const text = extractDelta(settings.kind, json);
+      const text = extractDelta(endpoint.kind, json);
       post(port, { type: "done", id, text: text || "" });
       return;
     }
@@ -144,7 +159,7 @@ async function runChat(message, controller, port) {
         if (data.trim() === "[DONE]") return;
         try {
           const json = JSON.parse(data);
-          const delta = extractDelta(settings.kind, json);
+          const delta = extractDelta(endpoint.kind, json);
           if (delta) {
             full += delta;
             post(port, { type: "delta", id, text: delta });
@@ -162,6 +177,72 @@ async function runChat(message, controller, port) {
     }
     post(port, { type: "error", id, message: error?.message || String(error) });
   }
+}
+
+/**
+ * 视觉路由：聊天模型先试；探测发现不会识图就回落单独视觉模型，并把结论写回设置。
+ * 结论缓存后不再重复探测。
+ */
+async function resolveVision(settings, port) {
+  const chat = settings.baseUrl && settings.model && (settings.apiKey || isLocalBase(settings.baseUrl))
+    ? { kind: settings.kind, baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model, source: "chat" }
+    : null;
+  const custom = visionCustom(settings);
+
+  if (settings.chatCanSee && chat) return chat;
+  if (settings.chatVisionFailed) return custom;
+  if (!chat) return custom;
+
+  const probe = await probeChatVision(chat);
+  if (probe === "ok") {
+    await learnVision(port, { chatCanSee: true, chatVisionFailed: false });
+    return chat;
+  }
+  if (probe === "no-vision") {
+    await learnVision(port, { chatCanSee: false, chatVisionFailed: true });
+    return custom;
+  }
+  // 网络等临时故障：不下结论，有视觉就用视觉，否则让真实请求去报错
+  return custom || chat;
+}
+
+async function probeChatVision(endpoint) {
+  try {
+    const request = buildChatRequest({
+      kind: endpoint.kind,
+      baseUrl: endpoint.baseUrl,
+      apiKey: endpoint.apiKey,
+      model: endpoint.model,
+      messages: probeMessages(),
+      stream: false,
+      temperature: 0,
+      maxTokens: 24
+    });
+    const response = await fetch(request.url, {
+      method: "POST",
+      headers: request.headers,
+      body: JSON.stringify(request.body)
+    });
+    if (!response.ok) {
+      const raw = await response.text().catch(() => "");
+      return looksLikeVisionError(raw) || response.status === 400 ? "no-vision" : "unknown";
+    }
+    const text = extractDelta(endpoint.kind, await response.json());
+    return looksLikeRefusal(text) ? "no-vision" : "ok";
+  } catch {
+    return "unknown";
+  }
+}
+
+async function learnVision(port, patch) {
+  const stored = await chrome.storage.local.get("settings");
+  const settings = { ...DEFAULT_SETTINGS, ...(stored.settings || {}), ...patch };
+  await chrome.storage.local.set({ settings });
+  post(port, { type: "visionLearned", ...patch });
+}
+
+function isLocalBase(baseUrl) {
+  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(`${String(baseUrl || "").replace(/\/?$/, "/")}`);
 }
 
 async function runEmbed(message, controller, port) {

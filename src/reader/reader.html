@@ -191,10 +191,34 @@
               <span>模型名</span>
               <input id="modelInput" placeholder="deepseek-chat" autocomplete="off">
             </label>
+            <label class="field inline"><input type="checkbox" id="chatCanSee"><span>聊天模型支持识图（跳过探测，OCR / 框选直接用聊天模型）</span></label>
+            <p class="muted small" id="visionLearnStatus">默认自动：视觉请求先让聊天模型试，发现不会识图自动改用下面的视觉模型，并记住结论。</p>
+            <button class="link-btn" type="button" id="visionReprobe">重新探测聊天模型识图能力</button>
             <label class="field">
-              <span>视觉模型（OCR / 框选公式用，复用上面的接口与密钥）</span>
+              <span>视觉模型（可选；填了则优先用它，留空且勾选上面选项时用聊天模型）</span>
               <input id="visionModelInput" placeholder="qwen3-vl-plus" autocomplete="off">
             </label>
+            <details class="advanced">
+              <summary>视觉接口单独配置（可选）</summary>
+              <p class="muted">留空则复用聊天的 Base URL / Key / 协议；适合聊天用文本模型、识图用另一家的情况。</p>
+              <label class="field">
+                <span>协议</span>
+                <select id="visionKindSelect">
+                  <option value="">跟随聊天</option>
+                  <option value="openai">OpenAI 兼容</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="gemini">Gemini</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Base URL</span>
+                <input id="visionBaseUrlInput" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>API Key</span>
+                <input id="visionApiKeyInput" type="password" autocomplete="off">
+              </label>
+            </details>
             <div class="field-row">
               <label class="field">
                 <span>温度</span>

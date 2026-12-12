@@ -136,6 +136,18 @@ Chrome 内置 PDF 查看器是受保护页面，content script 无法注入；�
   1. 段落断段的中位行距被图表/页底大空隙抬高 → 改用 ≤2.2×行高的"正常行距"子集求中位数；
   2. 编号章节正则 `^\d+...[A-Z]` 误中公式行 "32D latent 256D OmniUAS" → 数字后必须跟点或空白；字号标题分支追加标题式大小写校验（连接词 for/of/with 等豁免）。
 
+## 8.7 视觉路由：独立接口 + 自动探测回落（2026-12-11 深夜）
+
+- **独立视觉接口**：`visionBaseUrl/visionApiKey/visionKind` 留空回落聊天配置；`visionCustom()` 产出目标。聊天与视觉可以是不同厂商。
+- **自动探测**：`resolveVision()` 在 SW 里决策——`chatCanSee` 已确认→聊天；`chatVisionFailed` 已确认→视觉；未知→用 `probeMessages()`（16×16 纯红 PNG + "What color…"，maxTokens 24）非流式试聊天：
+  - HTTP 400 或报错含 image/vision/多模态 → 不会识图；
+  - 200 但回答命中拒答模式（cannot/无法/看不到…）→ 不会识图；
+  - 正常回答 → 能识图。
+  结论经 `learnVision()` 写回 `chrome.storage.local` 并推 `visionLearned` 给页面更新 UI；网络等临时故障不下结论。
+- **缓存键**：OCR 缓存键含路由目标的 model+baseUrl，探测结论翻转后最多重 OCR 一次，不会串用别家的转写。
+- **真机三路径**：DeepSeek-chat 现已支持识图（探测答 Red）→直用聊天；qwen3-coder-flash 回 "I cannot see…" →回落；qwen-long 对图片 content 直接 400 →回落。回落 OCR 均 9s 级成功。
+- 设置页保留手动勾选（跳过探测）与「重新探测」按钮，自动结论透明可见。
+
 ## 9. 风险与后续
 
 - 扫描版 PDF 无文字层：需要 OCR；当前会提示"无文字层"。

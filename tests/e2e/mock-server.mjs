@@ -6,8 +6,9 @@ import path from "node:path";
 
 const fixture = path.resolve(import.meta.dirname, "../fixtures/sample-paper.pdf");
 
-export function startMockServer() {
+export function startMockServer({ vision = false } = {}) {
   const requests = [];
+  let canSee = vision;
   const server = http.createServer((req, res) => {
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors());
@@ -23,6 +24,13 @@ export function startMockServer() {
       if (req.url === "/paper.pdf") {
         res.writeHead(200, { ...cors(), "Content-Type": "application/pdf" });
         res.end(readFileSync(fixture));
+        return;
+      }
+      const hasImage = (body.messages || []).some((message) => Array.isArray(message.content) &&
+        message.content.some((part) => part.type === "image" || part.type === "image_url"));
+      if (hasImage && !canSee) {
+        res.writeHead(400, { ...cors(), "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "The model does not support image input" } }));
         return;
       }
       if (!req.url.includes("/chat/completions")) {
@@ -63,6 +71,7 @@ export function startMockServer() {
       resolve({
         baseUrl: `http://127.0.0.1:${port}/v1`,
         requests,
+        setVision: (value) => { canSee = Boolean(value); },
         close: () => new Promise((done) => server.close(done))
       });
     });

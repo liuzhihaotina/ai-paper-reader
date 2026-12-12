@@ -38,13 +38,17 @@ export class AiClient {
       entry.resolve(message.vectors || []);
       return;
     }
+    if (message.type === "visionLearned") {
+      this.onVisionLearned?.(message);
+      return;
+    }
     if (message.type === "error") {
       this.pending.delete(message.id);
       entry.reject(new Error(message.message || "模型请求失败"));
     }
   }
 
-  chat({ messages, stream = true, onDelta, signal, temperature, maxTokens, model }) {
+  chat({ messages, stream = true, onDelta, signal, temperature, maxTokens, model, target }) {
     const id = crypto.randomUUID();
     const port = this.connect();
     return new Promise((resolve, reject) => {
@@ -62,12 +66,12 @@ export class AiClient {
           reject(abortError());
         }, { once: true });
       }
-      port.postMessage({ type: "chat", id, messages, stream, temperature, maxTokens, model });
+      port.postMessage({ type: "chat", id, messages, stream, temperature, maxTokens, model, target });
     });
   }
 
-  async ask(messages, { temperature, maxTokens, model } = {}) {
-    return this.chat({ messages, stream: false, temperature, maxTokens, model });
+  async ask(messages, { temperature, maxTokens, model, target } = {}) {
+    return this.chat({ messages, stream: false, temperature, maxTokens, model, target });
   }
 
   async embed(texts) {

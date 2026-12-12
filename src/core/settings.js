@@ -18,6 +18,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   embedApiKey: "",
   embedModel: "doubao-embedding-vision-251215",
   visionModel: "",
+  visionBaseUrl: "",
+  visionApiKey: "",
+  visionKind: "",
+  chatCanSee: false,
+  chatVisionFailed: false,
   ragTopK: 6
 });
 
@@ -42,6 +47,10 @@ export function normalizeSettings(raw) {
   merged.kind = ["openai", "anthropic", "gemini"].includes(merged.kind) ? merged.kind : "openai";
   merged.embedMode = merged.embedMode === "openai" ? "openai" : "ark-multimodal";
   merged.visionModel = String(merged.visionModel || "").trim();
+  merged.visionBaseUrl = String(merged.visionBaseUrl || "").trim();
+  merged.visionKind = ["openai", "anthropic", "gemini"].includes(merged.visionKind) ? merged.visionKind : "";
+  merged.chatCanSee = merged.chatCanSee === true;
+  merged.chatVisionFailed = merged.chatVisionFailed === true;
   merged.autoOpenPdf = merged.autoOpenPdf === true;
   return merged;
 }
@@ -51,10 +60,41 @@ export function isChatReady(settings) {
   return Boolean(value.baseUrl && value.model && (value.apiKey || isLocalBase(value.baseUrl)));
 }
 
-/** 视觉模型复用聊天接口与密钥，只换模型名。 */
-export function isVisionReady(settings) {
+/** 单独配置的视觉接口；未填模型名或不可用时为 null。 */
+export function visionCustom(settings) {
   const value = normalizeSettings(settings);
-  return Boolean(value.visionModel) && isChatReady(value);
+  if (!value.visionModel) return null;
+  const baseUrl = value.visionBaseUrl || value.baseUrl;
+  const apiKey = value.visionApiKey || value.apiKey;
+  if (!baseUrl || (!apiKey && !isLocalBase(baseUrl))) return null;
+  return {
+    kind: value.visionKind || value.kind,
+    baseUrl,
+    apiKey,
+    model: value.visionModel,
+    source: "vision"
+  };
+}
+
+/**
+ * 视觉请求的路由目标（与 service worker 的自动探测结论一致）：
+ * - 已确认聊天能识图 → 聊天；
+ * - 已确认聊天不能识图 → 单独视觉接口；
+ * - 未知 → 先按聊天算（SW 会先探测，失败再回落视觉）。
+ */
+export function visionTarget(settings) {
+  const value = normalizeSettings(settings);
+  const custom = visionCustom(value);
+  const chat = isChatReady(value)
+    ? { kind: value.kind, baseUrl: value.baseUrl, apiKey: value.apiKey, model: value.model, source: "chat" }
+    : null;
+  if (value.chatCanSee && chat) return chat;
+  if (value.chatVisionFailed) return custom;
+  return chat || custom;
+}
+
+export function isVisionReady(settings) {
+  return Boolean(visionTarget(settings));
 }
 
 export function isEmbedReady(settings) {

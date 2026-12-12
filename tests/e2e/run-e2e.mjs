@@ -17,6 +17,7 @@ const chromePath = process.env.CHROME_PATH || path.join(root, "tests", ".cache",
 const screenshots = [];
 let browser = null;
 let mock = null;
+let visionMock = null;
 
 function log(...args) {
   console.log("[e2e]", ...args);
@@ -51,7 +52,8 @@ async function main() {
   }
 
   mock = await startMockServer();
-  log("mock model:", mock.baseUrl);
+  visionMock = await startMockServer({ vision: true });
+  log("mock model:", mock.baseUrl, "| vision:", visionMock.baseUrl);
 
   browser = await puppeteer.launch({
     executablePath: chromePath,
@@ -84,7 +86,7 @@ async function main() {
   });
 
   await page.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
-  await page.evaluate(async ({ baseUrl }) => {
+  await page.evaluate(async ({ baseUrl, visionUrl }) => {
     await chrome.storage.local.clear();
     await chrome.storage.local.set({
       settings: {
@@ -94,12 +96,16 @@ async function main() {
         apiKey: "test-key",
         model: "mock-model",
         visionModel: "mock-vision",
+        visionBaseUrl: visionUrl,
+        visionApiKey: "vision-key",
+        chatCanSee: false,
+        chatVisionFailed: false,
         temperature: 0,
         targetLang: "简体中文",
         embedEnabled: false
       }
     });
-  }, { baseUrl: mock.baseUrl });
+  }, { baseUrl: mock.baseUrl, visionUrl: visionMock.baseUrl });
   await page.reload({ waitUntil: "domcontentloaded" });
 
   // 1. 打开 PDF + 文字层
@@ -259,12 +265,19 @@ async function main() {
   await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
   const thumbVisible = await page.$eval("#ctxThumb", (node) => !node.hidden && node.src.startsWith("data:image/png"));
   if (!thumbVisible) throw new Error("框选截图没有显示在上下文卡片");
-  const visionRequest = mock.requests.find((request) =>
+  const visionRequest = visionMock.requests.find((request) =>
     (request.body.messages || []).some((message) => Array.isArray(message.content) &&
       message.content.some((part) => part.type === "image_url"))
   );
-  if (!visionRequest) throw new Error("框选请求里没有图片");
-  log("框选公式 → 视觉模型通过");
+  if (!visionRequest) throw new Error("框选请求没有发到独立视觉接口");
+  const probeRequest = mock.requests.find((request) =>
+    (request.body.messages || []).some((message) => Array.isArray(message.content) &&
+      message.content.some((part) => typeof part.text === "string" && /What color/.test(part.text)))
+  );
+  if (!probeRequest) throw new Error("没有先探测聊天模型识图能力");
+  const learned = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
+  if (learned.chatVisionFailed !== true) throw new Error("探测结论没有写回设置");
+  log("框选公式 → 自动探测失败回落视觉接口通过");
 
   // 4.6 扫描版 OCR：把第 1 页canvas转成纯图片 PDF，走 OCR 流程
   const pageImage = await page.evaluate(() => document.querySelector('.page[data-page="1"] canvas').toDataURL("image/png"));
@@ -281,10 +294,10 @@ async function main() {
   await page.click("#ocrPageBtn");
   await page.waitForFunction(() => document.querySelector(".ocr-block")?.textContent.includes("Transformer"), { timeout: 60000 });
   await page.waitForFunction(() => document.querySelector("#noTextBanner").hidden, { timeout: 10000 });
-  const ocrRequest = mock.requests.find((request) =>
+  const ocrRequest = visionMock.requests.find((request) =>
     (request.body.messages || []).some((message) => typeof message.content === "string" && /OCR 转写器/.test(message.content))
   );
-  if (!ocrRequest) throw new Error("没有发出 OCR 请求");
+  if (!ocrRequest) throw new Error("OCR 请求没有发到独立视觉接口");
   // OCR 文本进入检索：问答能引用到 OCR 段落
   await page.click('.tab[data-tab="qa"]');
   await page.type("#qaInput", "What does attention do?");
@@ -295,7 +308,44 @@ async function main() {
   );
   const ocrQaBody = ocrQaRequest.body.messages.map((m) => m.content).join("\n");
   if (!/Scaled dot-product attention computes weights/.test(ocrQaBody)) throw new Error("OCR 文本没有进入检索上下文");
-  log("扫描版 OCR + 检索问答通过");
+  log("扫描版 OCR + 检索问答通过（独立视觉接口）");
+
+  // 4.7 聊天模型本身识图：清空视觉模型 + 勾选 chatCanSee → 框选走聊天接口
+  await page.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, visionModel: "", chatCanSee: true, chatVisionFailed: false } });
+  });
+  mock.setVision(true);
+  await page.click('.tab[data-tab="understand"]');
+  await page.click("#cropBtn");
+  const paneBox2 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox2.x + 100, paneBox2.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(paneBox2.x + 380, paneBox2.y + 300, { steps: 6 });
+  await page.mouse.up();
+  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
+  const chatVisionRequest = mock.requests.find((request) =>
+    (request.body.messages || []).some((message) => Array.isArray(message.content) &&
+      message.content.some((part) => part.type === "image_url"))
+  );
+  if (!chatVisionRequest) throw new Error("chatCanSee 模式下框选没有走聊天接口");
+  log("聊天模型识图模式通过（无需另填视觉模型）");
+
+  // 4.8 自动探测成功：清除结论 + 聊天 mock 开启识图 → 探测后直接用聊天
+  await page.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get("settings");
+    await chrome.storage.local.set({ settings: { ...settings, visionModel: "", chatCanSee: false, chatVisionFailed: false } });
+  });
+  await page.click("#cropBtn");
+  const paneBox3 = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(paneBox3.x + 100, paneBox3.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(paneBox3.x + 360, paneBox3.y + 290, { steps: 6 });
+  await page.mouse.up();
+  await waitText(page, "#understandAnswer", "scaled dot-product", 30000);
+  const learnedOk = await page.evaluate(async () => (await chrome.storage.local.get("settings")).settings);
+  if (learnedOk.chatCanSee !== true) throw new Error("探测成功结论没有写回设置");
+  log("自动探测成功 → 直接用聊天模型通过");
   await page.screenshot({ path: path.join(tmpDir, "e2e-translate.png") });
   screenshots.push("e2e-translate.png");
 
@@ -335,4 +385,5 @@ main()
   .finally(async () => {
     await browser?.close().catch(() => {});
     await mock?.close().catch(() => {});
+    await visionMock?.close().catch(() => {});
   });

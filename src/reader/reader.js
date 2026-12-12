@@ -8,7 +8,7 @@ import { OVERVIEW_TASKS, ocrMessages, ocrTextToParagraphs, overviewMessages, qaM
 import { buildIndex, searchIndex } from "../core/bm25.js";
 import { bilingualMarkdown, translationFilename, vocabCsv } from "../core/export.js";
 import { refreshDocParagraphs, researchParagraphs } from "../core/paragraphs.js";
-import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, isVisionReady, normalizeSettings, withPreset } from "../core/settings.js";
+import { DEFAULT_SETTINGS, PRESET_OPTIONS, isChatReady, isVisionReady, normalizeSettings, visionTarget, withPreset } from "../core/settings.js";
 import { presetById } from "../core/provider.js";
 import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
@@ -81,7 +81,7 @@ function paperMeta() {
 
 /* ---------------- 流式渲染 ---------------- */
 
-async function streamInto(container, messages, { onFinish, model } = {}) {
+async function streamInto(container, messages, { onFinish, model, target } = {}) {
   const previous = state.streams.get(container);
   previous?.abort();
   const controller = new AbortController();
@@ -101,6 +101,7 @@ async function streamInto(container, messages, { onFinish, model } = {}) {
     const text = await state.client.chat({
       messages,
       model,
+      target,
       signal: controller.signal,
       onDelta: (delta) => {
         buffer += delta;
@@ -169,6 +170,15 @@ function fillSettings() {
   $("apiKeyInput").value = settings.apiKey;
   $("modelInput").value = settings.model;
   $("visionModelInput").value = settings.visionModel;
+  $("chatCanSee").checked = settings.chatCanSee === true;
+  $("visionLearnStatus").textContent = settings.chatCanSee
+    ? "已确认：聊天模型支持识图，OCR / 框选直接用聊天模型。"
+    : settings.chatVisionFailed
+      ? "已探测：聊天模型不支持识图，OCR / 框选自动使用视觉模型。"
+      : "默认自动：视觉请求先让聊天模型试，发现不会识图自动改用视觉模型，并记住结论。";
+  $("visionKindSelect").value = settings.visionKind || "";
+  $("visionBaseUrlInput").value = settings.visionBaseUrl;
+  $("visionApiKeyInput").value = settings.visionApiKey;
   $("temperatureInput").value = String(settings.temperature);
   $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
@@ -188,6 +198,11 @@ async function saveSettings() {
     apiKey: $("apiKeyInput").value,
     model: $("modelInput").value,
     visionModel: $("visionModelInput").value,
+    chatCanSee: $("chatCanSee").checked,
+    chatVisionFailed: $("chatCanSee").checked ? false : state.settings.chatVisionFailed,
+    visionKind: $("visionKindSelect").value,
+    visionBaseUrl: $("visionBaseUrlInput").value,
+    visionApiKey: $("visionApiKeyInput").value,
     temperature: Number($("temperatureInput").value),
     autoOpenPdf: $("autoOpenPdf").checked,
     targetLang: $("targetLangSelect").value,
@@ -223,6 +238,18 @@ async function bindSettings() {
     event.preventDefault();
     await saveSettings();
     toast("设置已保存");
+  });
+
+  $("chatCanSee").addEventListener("change", (event) => {
+    if (event.target.checked) state.settings.chatVisionFailed = false;
+  });
+  $("visionReprobe").addEventListener("click", async () => {
+    state.settings.chatCanSee = false;
+    state.settings.chatVisionFailed = false;
+    $("chatCanSee").checked = false;
+    await saveSettings();
+    fillSettings();
+    toast("已清除探测结论，下次视觉请求会重新探测");
   });
 
   $("embedPreset").addEventListener("click", () => {
@@ -514,7 +541,7 @@ function askSelection(action) {
 }
 
 function showModelHint(container) {
-  container.innerHTML = `<p class="muted">已经取到词和上下文。要生成解释，先在「<a href="#" id="hintSettings">设置</a>」里配置模型。</p>`;
+  container.innerHTML = `<p class="muted">已经取到内容。要生成解释，先在「<a href="#" id="hintSettings">设置</a>」里配置模型；OCR/框选会自动探测聊天模型识图能力，不会识图时用视觉模型。</p>`;
   container.querySelector("#hintSettings")?.addEventListener("click", (event) => {
     event.preventDefault();
     activateTab("settings");
@@ -1000,7 +1027,8 @@ function bindKeys() {
 /* ---------------- OCR（扫描页） ---------------- */
 
 function ocrKey(page) {
-  return `ocr:${state.docId}:${page}:${hashString(state.settings.visionModel || "")}`;
+  const target = visionTarget(state.settings);
+  return `ocr:${state.docId}:${page}:${hashString(`${target?.model || ""}|${target?.baseUrl || ""}`)}`;
 }
 
 function updateOcrBanner() {
@@ -1049,7 +1077,7 @@ async function runOcr(pages) {
   if (!pages.length) return;
   if (!isVisionReady(state.settings)) {
     activateTab("settings");
-    setStatus($("settingsStatus"), "OCR 需要视觉模型：在设置里填「视觉模型」（如 qwen3-vl-plus），复用聊天接口与密钥。", true);
+    setStatus($("settingsStatus"), "OCR 需要视觉能力：配置聊天模型（会自动探测识图），或填视觉模型（可单独配接口）。", true);
     toast("先配置视觉模型");
     return;
   }
@@ -1067,7 +1095,7 @@ async function runOcr(pages) {
       if (!text) {
         const image = await state.viewer.pageImage(page);
         text = await state.client.ask(ocrMessages({ image }), {
-          model: state.settings.visionModel, maxTokens: 8192, temperature: 0
+          target: "vision", maxTokens: 8192, temperature: 0
         });
         if (!String(text || "").trim()) throw new Error(`第 ${page} 页 OCR 返回为空`);
         await putTranslation(ocrKey(page), text);
@@ -1253,7 +1281,7 @@ function askVision(action) {
     action, image: ctx.image, paper: paperMeta(), page: ctx.page, section: ctx.section
   });
   streamInto($("understandAnswer"), messages, {
-    model: state.settings.visionModel,
+    target: "vision",
     onFinish: (text) => { state.lastUnderstand = text; }
   });
 }
@@ -1372,6 +1400,13 @@ async function init() {
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.addEventListener("click", () => activateTab(tab.dataset.tab));
   });
+
+  state.client.onVisionLearned = (message) => {
+    state.settings.chatCanSee = Boolean(message.chatCanSee);
+    state.settings.chatVisionFailed = Boolean(message.chatVisionFailed);
+    if (document.querySelector('.tab[data-tab="settings"]').classList.contains("active")) fillSettings();
+    toast(message.chatCanSee ? "探测完成：聊天模型支持识图" : "探测完成：聊天模型不会识图，已改用视觉模型", 3000);
+  };
 
   state.viewer = new PdfViewer({
     pane: $("pdfPane"),

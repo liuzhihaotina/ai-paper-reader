@@ -207,7 +207,13 @@ function fillSettings() {
   $("embedModelInput").value = settings.embedModel;
 }
 
-async function saveSettings() {
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => saveSettings({ silent: true }).catch(() => {}), 400);
+}
+
+async function saveSettings({ silent = false } = {}) {
   const settings = normalizeSettings({
     ...state.settings,
     presetId: $("presetSelect").value,
@@ -236,7 +242,8 @@ async function saveSettings() {
   });
   state.settings = settings;
   await chrome.storage.local.set({ settings });
-  setStatus($("settingsStatus"), "已保存");
+  if (!silent) setStatus($("settingsStatus"), "已保存");
+  else setStatus($("settingsStatus"), "已自动保存（新标签页继承）");
   return settings;
 }
 
@@ -254,6 +261,7 @@ async function bindSettings() {
     $("kindSelect").value = preset.kind;
     $("baseUrlInput").value = preset.baseUrl;
     if (!$("modelInput").value || !$("modelInput").value.includes(":")) $("modelInput").value = preset.model;
+    scheduleSave();
   });
 
   $("settingsForm").addEventListener("submit", async (event) => {
@@ -261,9 +269,14 @@ async function bindSettings() {
     await saveSettings();
     toast("设置已保存");
   });
+  // 改动即自动保存：新标签页/重开浏览器都继承最新配置
+  $("settingsForm").addEventListener("input", scheduleSave);
+  $("settingsForm").addEventListener("change", scheduleSave);
 
   $("chatCanSee").addEventListener("change", (event) => {
+    state.settings.chatCanSee = event.target.checked;
     if (event.target.checked) state.settings.chatVisionFailed = false;
+    scheduleSave();
   });
   $("visionReprobe").addEventListener("click", async () => {
     state.settings.chatCanSee = false;
@@ -1462,7 +1475,12 @@ function bindFs() {
     toast("已取消知识库目录（浏览器缓存保留）");
   });
   $("fsSyncAll").addEventListener("click", () => syncAllPapers().catch((error) => toast(`同步失败：${error.message}`)));
-  $("fsPrimary").addEventListener("change", () => applyStorageMode({ migrate: true }).catch((error) => toast(`切换失败：${error.message}`)));
+  $("fsPrimary").addEventListener("change", (event) => {
+    state.settings.fsPrimary = event.target.checked;
+    saveSettings({ silent: true })
+      .then(() => applyStorageMode({ migrate: true }))
+      .catch((error) => toast(`切换失败：${error.message}`));
+  });
   $("fsMigrate").addEventListener("click", () => migrateIdbToDisk().then((n) => toast(n ? `已迁移 ${n} 篇` : "浏览器里没有待迁移缓存")).catch((error) => toast(`迁移失败：${error.message}`)));
   $("fsMergeDup").addEventListener("click", () => mergeDuplicates().then((n) => toast(n ? `已合并 ${n} 个重复副本` : "没有重复副本")).catch((error) => toast(`合并失败：${error.message}`)));
 }

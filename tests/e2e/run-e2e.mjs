@@ -525,6 +525,20 @@ async function main() {
   }
   log("同一篇二次打开复用目录/记录通过");
 
+  // 4.14 配置自动保存 + 新标签继承
+  await page.click('.tab[data-tab="settings"]');
+  await page.evaluate(() => { const input = document.querySelector("#modelInput"); input.value = "inherit-test-model"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await new Promise((r) => setTimeout(r, 900));
+  const tab2 = await browser.newPage();
+  await tab2.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
+  await tab2.click('.tab[data-tab="settings"]');
+  const inherited = await tab2.$eval("#modelInput", (n) => n.value);
+  if (inherited !== "inherit-test-model") throw new Error(`新标签未继承配置：${inherited}`);
+  await tab2.close();
+  await page.evaluate(() => { const input = document.querySelector("#modelInput"); input.value = "mock-model"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await new Promise((r) => setTimeout(r, 900));
+  log("配置自动保存 + 新标签继承通过");
+
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();
   online.on("pageerror", (error) => pageErrors.push(`online: ${error.message}`));

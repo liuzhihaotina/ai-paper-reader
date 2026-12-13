@@ -298,7 +298,11 @@
                 <span>Base URL</span>
                 <input id="volcBaseUrl" autocomplete="off">
               </label>
-              <p class="muted small">火山解析提供正确阅读顺序/章节/公式文本；渲染、涂抹、页码仍用本地 pdf.js。产物按论文缓存。</p>
+              <p class="muted small">火山解析提供正确阅读顺序/章节/公式文本；渲染、涂抹、页码仍用本地 pdf.js。产物按论文缓存（键含 baseUrl），重开直接复用。</p>
+              <div class="settings-actions">
+                <button class="btn" type="button" id="volcReparse">清除本篇缓存并重新解析</button>
+              </div>
+              <p class="muted small" id="volcCacheState"></p>
             </details>
             <details class="advanced">
               <summary>Embedding 检索（可选）</summary>

@@ -728,10 +728,10 @@ async function main() {
   // 4.23 火山内容理解增强解析
   const volcPage = await browser.newPage();
   await volcPage.goto(`chrome-extension://${extensionId}/src/reader/reader.html`, { waitUntil: "domcontentloaded" });
-  await volcPage.evaluate(async (baseUrl) => {
+  await volcPage.evaluate(async ({ baseUrl, rootUrl }) => {
     await chrome.storage.local.clear();
-    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, embedEnabled: false, parseEngine: "volc", volcApiKey: "vk", volcBaseUrl: baseUrl } });
-  }, mock.baseUrl);
+    await chrome.storage.local.set({ settings: { presetId: "custom", kind: "openai", baseUrl, apiKey: "k", model: "mock-model", chatCanSee: true, embedEnabled: false, parseEngine: "volc", volcApiKey: "vk", volcBaseUrl: rootUrl } });
+  }, { baseUrl: mock.baseUrl, rootUrl: mock.rootUrl });
   await volcPage.reload({ waitUntil: "domcontentloaded" });
   await (await volcPage.$("#fileInput")).uploadFile(pdfPath);
   await volcPage.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
@@ -742,8 +742,15 @@ async function main() {
     const { settings } = await chrome.storage.local.get("settings");
     await chrome.storage.local.set({ settings: { ...settings, parseEngine: "local", volcApiKey: "" } });
   });
+  const volcCalls = mock.requests.filter((r) => r.url === "/responses").length;
+  if (!volcCalls) throw new Error("火山解析没有发出请求");
+  // 再次打开同一篇：应命中缓存，不再请求 /responses
+  await (await volcPage.$("#fileInput")).uploadFile(pdfPath);
+  await volcPage.waitForFunction(() => document.querySelectorAll("#scopeSelect option").length >= 4, { timeout: 60000 });
+  const volcCalls2 = mock.requests.filter((r) => r.url === "/responses").length;
+  if (volcCalls2 !== volcCalls) throw new Error(`重开又解析了一次：${volcCalls}→${volcCalls2}`);
   await volcPage.close();
-  log("火山内容理解增强解析通过");
+  log("火山解析缓存复用（重开不重复解析）通过");
 
   // 4.24 换论文中止在途生成，旧答案不串到新论文
   await page.click('.tab[data-tab="qa"]');

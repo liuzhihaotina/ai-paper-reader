@@ -73,6 +73,14 @@
 
 验证：84 单测；真机 Kairos 69 页，章节正确（Introduction 4–6、2.1 7–8、2.2 9–11…）。
 
+### 火山解析缓存（2026-12-13）
+
+- 键：`volc:${docId}:${hash(baseUrl)}`，值：合并后的 markdown；docId 是 PDF 内容哈希，同文件恒定。
+- 存储：IndexedDB `translations` store / 磁盘模式 `cache.json`，随知识库目录持久化。
+- 行为：命中直接复用（toast「复用火山解析缓存」），不调 API；换 baseUrl 自动失效；设置页可「清除本篇缓存并重新解析」。
+- 真机：首次 58.5s（69 页），二次打开 **0.0s**。
+- E2E：同篇二次打开断言 `/responses` 请求数不增（修正了此前 volcBaseUrl 误用 `/v1` 导致测试假通过的问题）。
+
 ## 2026-12-12 批注 A′（原生体验 + 侧车存储）
 
 调研结论：pdf.js 4.10 已导出 `AnnotationEditorLayer/AnnotationEditorType`（Apache-2.0），但其 `AnnotationEditorUIManager` 需要 PDFViewer/eventBus/altTextManager 等一整套依赖，接入自定义渲染器成本高；改为自建批注层 + PDF 点坐标存储（等价体验、零重写渲染管线）。

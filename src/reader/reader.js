@@ -380,6 +380,9 @@ function fillSettings() {
   $("parseEngine").value = settings.parseEngine || "auto";
   $("volcApiKey").value = settings.volcApiKey || "";
   $("volcBaseUrl").value = settings.volcBaseUrl || "";
+  $("volcCacheState").textContent = state.volcCached
+    ? "当前论文已缓存火山解析结果，重开将直接复用。"
+    : "当前论文尚未缓存火山解析结果。";
   $("autoOpenPdf").checked = settings.autoOpenPdf === true;
   $("targetLangSelect").value = settings.targetLang;
   $("embedEnabled").checked = settings.embedEnabled;
@@ -1535,6 +1538,8 @@ function exitCrop() {
 async function enhanceWithVolc(bytes, model) {
   const cacheKey = `volc:${state.docId}:${hashString(state.settings.volcBaseUrl || "")}`;
   let md = await getTranslation(cacheKey).catch(() => "");
+  state.volcCached = Boolean(md);
+  if (md) toast("复用火山解析缓存（无需重新解析）", 1800);
   if (!md) {
     try {
       const controller = new AbortController();
@@ -1563,6 +1568,7 @@ async function enhanceWithVolc(bytes, model) {
     }
   }
   const merged = mergeMarkdownModel(model, md);
+  state.volcCacheKey = cacheKey;
   $("docTitle").textContent = merged.title || state.docTitle;
   $("docTitle").title = merged.title || state.docTitle;
   toast("已用火山内容理解增强解析（顺序/章节/公式）", 2500);
@@ -2317,6 +2323,13 @@ function bindFs() {
     saveSettings({ silent: true })
       .then(() => applyStorageMode({ migrate: true }))
       .catch((error) => toast(`切换失败：${error.message}`));
+  });
+  $("volcReparse").addEventListener("click", async () => {
+    if (!state.volcCacheKey) return toast("当前没有可清除的火山缓存");
+    await putTranslation(state.volcCacheKey, "").catch(() => {});
+    state.volcCached = false;
+    toast("已清除缓存；请重新打开该论文以重新解析", 3500);
+    fillSettings();
   });
   $("fsMigrate").addEventListener("click", () => migrateIdbToDisk().then((n) => toast(n ? `已迁移 ${n} 篇` : "浏览器里没有待迁移缓存")).catch((error) => toast(`迁移失败：${error.message}`)));
   $("fsMergeDup").addEventListener("click", () => mergeDuplicates().then((n) => toast(n ? `已合并 ${n} 个重复副本` : "没有重复副本")).catch((error) => toast(`合并失败：${error.message}`)));

@@ -177,6 +177,7 @@ export function startMockServer({ vision = false, shape = "openai" } = {}) {
       const { port } = server.address();
       resolve({
         baseUrl: `http://127.0.0.1:${port}/v1`,
+        rootUrl: `http://127.0.0.1:${port}`,
         requests,
         setVision: (value) => { canSee = Boolean(value); },
         setShape: (value) => { acceptShape = value; },

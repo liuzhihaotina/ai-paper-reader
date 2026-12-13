@@ -1704,6 +1704,9 @@ function bindAnnoOverlay() {
   };
   overlay.addEventListener("pointerdown", (event) => {
     event.preventDefault();
+    // 拖框时禁止底层文字被选中（否则会拖出选区、文字高亮"漂移"）
+    document.body.classList.add("annotating");
+    window.getSelection()?.removeAllRanges();
     start = { clientX: event.clientX, clientY: event.clientY };
     draft = document.createElement("div");
     draft.className = "anno-draft";
@@ -1733,6 +1736,8 @@ function bindAnnoOverlay() {
     start = null;
     draft?.remove();
     draft = null;
+    document.body.classList.remove("annotating");
+    window.getSelection()?.removeAllRanges();
     state.annoMode = "";
     syncAnnoButtons();
     if (rect.width < 6 || rect.height < 6) return;
@@ -2021,6 +2026,9 @@ function bindPaint() {
 
   overlay.addEventListener("pointerdown", (event) => {
     event.preventDefault();
+    // 拖框时禁止底层文字被选中（否则会拖出选区、文字高亮"漂移"）
+    document.body.classList.add("annotating");
+    window.getSelection()?.removeAllRanges();
     const ctx = paintLayer.ctx || ensurePaintCanvas();
     clearCanvas();
     points = [localPoint(event)];

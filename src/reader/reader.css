@@ -661,7 +661,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .anno-overlay {
   position: fixed; z-index: 70; cursor: crosshair;
   background: rgba(15,118,110,.05);
+  touch-action: none;
 }
+/* 拖框标注期间彻底禁止文字选中，避免底层选区跟随鼠标"漂移" */
+body.annotating, body.annotating .textLayer, body.annotating .textLayer * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+body.annotating .textLayer .endOfContent { display: none; }
 .anno-draft { position: absolute; border: 1.5px dashed var(--accent); background: rgba(15,118,110,.12); pointer-events: none; }
 .btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
 .crop-overlay {

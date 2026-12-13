@@ -159,6 +159,9 @@ export class PdfViewer {
     await layer.render();
 
     shell.innerHTML = "";
+    // 供批注编辑器 spike/集成使用
+    textLayer._aprTextLayer = layer;
+    textLayer._aprViewport = viewport;
     shell.append(canvas, textLayer);
     const linkLayer = await this.buildLinkLayer(page, viewport);
     if (linkLayer) shell.append(linkLayer);

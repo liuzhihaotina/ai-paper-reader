@@ -37,6 +37,8 @@
 | 上限放开自动探顶 | ✅ | E2E+真机 | maxTokens=0 从 32000 折半探模型上限并记住(modelCaps)；真机 DeepSeek 探到 8192 完整输出 |
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
 | 中文复原(抹字回填/SVG) | ❌ 回退 | | 用户放弃：密集图抹字/对齐达不到可用质量；删除 inpaint/recreate/OCR 服务全链路 |
+| 批注引擎立项（官方 PDFViewer 方案） | ✅ | 调研+spike | 见 `docs/plan/ANNOTATION-PROJECT.md`：复用官方 AnnotationEditorLayer，不继续自研打补丁 |
+| 拖标注时文字被选中（漂移） | ✅ | 真机+E2E | `body.annotating` 禁 `user-select` + 清空选区 + `touch-action:none` |
 | 标注改为浮层拖框（不动原文） | ✅ | E2E+真机 | 高亮/划线/框注统一在浮层拖框；划过即标注，不依赖文字选中；高亮取拖框区域、划线取底边细线；区域内文字仅作为 AI 解释上下文 |
 | 划线位置修复 | ✅ | E2E | 划线改为贴文字底部（原按 rect 顶部绘制，画到了文字上方）；E2E 断言线在文字下半部 |
 | 批注交互（工具优先）+ 侧栏工具条 | ✅ | 单测+E2E+真机 | 按 Acrobat/WPS 习惯：先点工具再选文字；按钮从顶栏移入「批注」页；去掉手绘 |
@@ -63,6 +65,22 @@
 | 术语表 / 全文翻译一致性 | ⏳ | | |
 | Zotero / 生词本 Anki 导出 | ⏳ | | CSV 已可手动转 |
 | 桌面应用 / 非 Chrome 形态 | ❌ | | 用户明确排除 |
+
+## 2026-12-13 批注引擎立项 + 选择漂移修复
+
+### 立项
+
+新建 `docs/plan/ANNOTATION-PROJECT.md`：自研批注已到维护上限（漂移/吸附/能力），立项评估复用 or 二开。
+
+调研结论（GitHub API 实测）：**复用官方 `PDFViewer` + `AnnotationEditorLayer`（Apache-2.0，已 vendor 4.10.38）**；Laomai-codefee/pdfjs-annotation-extension（Apache-2.0，★330）作为二开参考；Submitty/pdf-annotate.js（MIT，★297）版本不匹配；AGPL 项目排除。
+
+可行性 spike：官方 UIManager 依赖 eventBus/viewer/pdfDocument/annotationStorage 整套环境，`new AnnotationEditorUIManager({container,signal})` 直接报 `_on` 未定义 → 不能抠出来塞进自研渲染器，必须整套用官方 viewer。
+
+里程碑 M1（vendor 官方 viewer 只读渲染）→ M2（批注）→ M3（迁移/导出）→ M4（默认切换），带 `annoEngine` feature flag 可回滚。
+
+### 漂移修复
+
+拖框标注时底层文字被选中。修：`pointerdown` 加 `body.annotating` 并清空选区，CSS `user-select:none !important`，`pointerup` 移除并再次清空；overlay `touch-action:none`。真机断言拖拽后 `getSelection()` 为空。
 
 ## 2026-12-13 批注交互重做 + 可复用项目调研
 

@@ -14,7 +14,7 @@ import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
 import { createRichRenderer } from "../core/math.js";
 import { collectPaintedText } from "../core/paint.js";
-import { normalizeAnnotation, clientToPdf, pdfToCss, mergeAdjacentRects, summarize } from "../core/annotations.js";
+import { normalizeAnnotation, clientToPdf, pdfToCss, mergeAdjacentRects, summarize, ANNOTATION_COLORS } from "../core/annotations.js";
 import { exportAnnotatedPdf } from "../core/pdf-export.js";
 import { volcParse } from "../core/volc-parse.js";
 import { mergeMarkdownModel } from "../core/md-model.js";
@@ -66,6 +66,7 @@ const state = {
   controllers: new Set(),
   annotations: [],
   annoMode: "",
+  annoColor: ANNOTATION_COLORS.includes(localStorage.getItem("apr:annoColor")) ? localStorage.getItem("apr:annoColor") : ANNOTATION_COLORS[0],
   volcAbort: null,
 };
 
@@ -1677,7 +1678,8 @@ function selectedTextRects() {
 
 function syncAnnoButtons() {
   for (const button of document.querySelectorAll(".anno-btn[data-anno]")) {
-    button.classList.toggle("active", button.dataset.anno === state.annoMode);
+    const isNone = !button.dataset.anno || button.dataset.anno === "none";
+    button.classList.toggle("active", isNone ? !state.annoMode : button.dataset.anno === state.annoMode);
   }
   $("annoOverlay").hidden = !state.annoMode;
   setAnnoHint();
@@ -1691,7 +1693,7 @@ function enterAnnoMode(mode) {
   overlay.style.top = `${box.top}px`;
   overlay.style.width = `${box.width}px`;
   overlay.style.height = `${box.height}px`;
-  $("annoHint").textContent = mode === "box" ? "拖框写备注 · Esc 取消" : "拖动标注 · Esc 取消";
+  $("annoHint").textContent = mode === "box" ? "拖框写备注 · Esc 退出" : "拖框标注 · Esc 退出";
 }
 
 function bindAnnoOverlay() {
@@ -1738,13 +1740,19 @@ function bindAnnoOverlay() {
     draft = null;
     document.body.classList.remove("annotating");
     window.getSelection()?.removeAllRanges();
-    state.annoMode = "";
+    // 工具保持激活: 标注一次后可继续标, 按 Esc 或点「选择」退出
     syncAnnoButtons();
     if (rect.width < 6 || rect.height < 6) return;
-    const shell = document.elementFromPoint(rect.left + 2, rect.top + 2)?.closest(".page")
-      || [...document.querySelectorAll(".page")].find((node) => {
-        const box = node.getBoundingClientRect();
-        return rect.left >= box.left && rect.top >= box.top && rect.left < box.right;
+    // 浮层盖在页面上时 elementFromPoint 会命中浮层，先按四个边界找页面
+    const pages = [...document.querySelectorAll(".page")];
+    const inBox = (node, x, y) => {
+      const b = node.getBoundingClientRect();
+      return x >= b.left && x < b.right && y >= b.top && y < b.bottom;
+    };
+    const shell = pages.find((node) => inBox(node, rect.left + 2, rect.top + 2))
+      || pages.find((node) => {
+        const b = node.getBoundingClientRect();
+        return rect.left >= b.left && rect.top >= b.top && rect.right <= b.right && rect.bottom <= b.bottom;
       });
     if (!shell) return;
     const page = Number(shell.dataset.page);
@@ -1772,7 +1780,7 @@ function bindAnnoOverlay() {
         ? { x: localRect.x, y: localRect.y, w: localRect.w, h: Math.max(1.5, localRect.h * 0.14) }
         : { x: localRect.x, y: localRect.y, w: localRect.w, h: Math.max(4, localRect.h) };
       const anno = normalizeAnnotation({
-        kind: mode, page, rects: [targetRect], text: spans.join(" ").slice(0, 1000)
+        kind: mode, page, rects: [targetRect], color: state.annoColor, text: spans.join(" ").slice(0, 1000)
       });
       state.annotations.push(anno);
       renderAnnotations();
@@ -1785,7 +1793,7 @@ function bindAnnoOverlay() {
     if (mode === "box") {
       const pdfRect = clientToPdf(rect, box, scale, height);
       if (pdfRect.w < 4 || pdfRect.h < 4) return;
-      const anno = normalizeAnnotation({ kind: "box", page, rects: [pdfRect], note: "" });
+      const anno = normalizeAnnotation({ kind: "box", page, rects: [pdfRect], color: state.annoColor, note: "" });
       state.annotations.push(anno);
       renderAnnotations();
       refreshAnnoList();
@@ -1876,19 +1884,46 @@ async function exportAnnotated() {
 
 function setAnnoHint() {
   const hints = {
-    highlight: "高亮：在页面上拖出区域即可（不动原文，浮层标注）· Esc 退出",
-    underline: "划线：在页面上沿文字底边拖一道即可 · Esc 退出",
-    box: "框注：拖出方框并写备注 · Esc 退出"
+    highlight: "高亮：拖框即可，可连续标注 · Esc 退出",
+    underline: "划线：沿文字底边拖一道，可连续标注 · Esc 退出",
+    box: "框注：拖框后写备注，可连续标注 · Esc 退出"
   };
+  const hint = hints[state.annoMode] || "";
   const line = $("annoHintLine");
   line.hidden = !state.annoMode;
-  line.textContent = hints[state.annoMode] || "";
+  line.textContent = hint;
+}
+
+function renderAnnoColors() {
+  const box = $("annoColors");
+  if (!box) return;
+  box.innerHTML = "";
+  for (const color of ANNOTATION_COLORS) {
+    const swatch = document.createElement("button");
+    swatch.className = `anno-color${color === state.annoColor ? " active" : ""}`;
+    swatch.dataset.color = color;
+    swatch.style.setProperty("--c", color);
+    swatch.title = `颜色 ${color}`;
+    swatch.addEventListener("click", () => {
+      state.annoColor = color;
+      localStorage.setItem("apr:annoColor", color);
+      renderAnnoColors();
+    });
+    box.append(swatch);
+  }
 }
 
 function bindAnno() {
+  renderAnnoColors();
   for (const button of document.querySelectorAll(".anno-btn[data-anno]")) {
     button.addEventListener("click", () => {
       const kind = button.dataset.anno;
+      if (!kind || kind === "none") {
+        state.annoMode = "";
+        syncAnnoButtons();
+        setAnnoHint();
+        return;
+      }
       if (state.annoMode === kind) {
         state.annoMode = "";
         syncAnnoButtons();

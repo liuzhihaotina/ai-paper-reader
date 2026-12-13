@@ -773,6 +773,19 @@ async function main() {
   await page.mouse.move(annoPane.x + 420, annoPane.y + 275, { steps: 8 });
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll(".anno-mark.highlight").length >= 1, { timeout: 15000 });
+  // 工具保持激活，可连续标注；换个颜色再标一次
+  if (!(await page.$eval('.anno-btn[data-anno="highlight"]', (n) => n.classList.contains("active")))) {
+    throw new Error("标注一次后工具退出激活");
+  }
+  await page.click('.anno-color[data-color="#34d399"]');
+  await page.mouse.move(annoPane.x + 90, annoPane.y + 285);
+  await page.mouse.down();
+  await page.mouse.move(annoPane.x + 420, annoPane.y + 300, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelectorAll(".anno-mark.highlight").length >= 2, { timeout: 15000 });
+  const colorsOk = await page.$$eval(".anno-mark.highlight", (marks) =>
+    marks.some((m) => getComputedStyle(m).backgroundColor === "rgb(52, 211, 153)"));
+  if (!colorsOk) throw new Error("换色没有生效");
   await page.click('.anno-btn[data-anno="underline"]');
   await page.mouse.move(annoPane.x + 90, annoPane.y + 300);
   await page.mouse.down();
@@ -792,7 +805,7 @@ async function main() {
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll(".anno-mark.box").length >= 1, { timeout: 15000 });
   const annoCount = await page.$eval("#annoCount", (n) => n.textContent);
-  if (!/3 条/.test(annoCount)) throw new Error(`批注数不对：${annoCount}`);
+  if (!/4 条/.test(annoCount)) throw new Error(`批注数不对：${annoCount}`);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
   const annoPersisted = process.env.APR_DISK

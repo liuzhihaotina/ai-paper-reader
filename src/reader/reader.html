@@ -157,11 +157,13 @@
 
         <div class="panel" data-panel="anno">
           <div class="anno-toolbar" id="annoTools">
-            <button class="btn anno-btn" data-anno="highlight" title="先点此，再选中文字">高亮</button>
-            <button class="btn anno-btn" data-anno="underline" title="先点此，再选中文字">划线</button>
-            <button class="btn anno-btn" data-anno="box" title="点此后在页面上拖框">框注</button>
+            <button class="btn anno-btn" data-anno="none" title="退出标注，回到默认选择模式 (Esc)">选择</button>
+            <button class="btn anno-btn" data-anno="highlight" title="点此后在页面上拖框">高亮</button>
+            <button class="btn anno-btn" data-anno="underline" title="点此后在页面上拖一道">划线</button>
+            <button class="btn anno-btn" data-anno="box" title="点此后在页面上拖框写备注">框注</button>
             <button class="btn anno-btn" id="annoExport" title="导出带批注的新 PDF">导出</button>
           </div>
+          <div class="anno-colors" id="annoColors" title="标注颜色"></div>
           <div class="anno-hintline" id="annoHintLine" hidden></div>
           <div class="qa-tools">
             <span class="muted small" id="annoCount">0 条</span>

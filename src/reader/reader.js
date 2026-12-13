@@ -1683,8 +1683,6 @@ async function addTextAnnotation(kind) {
   window.getSelection()?.removeAllRanges();
   const anno = normalizeAnnotation({ kind, page: picked.page, rects: picked.rects, text: picked.text });
   state.annotations.push(anno);
-  state.annoMode = "";
-  syncAnnoButtons();
   renderAnnotations();
   refreshAnnoList();
   await persistAnnotations();
@@ -1696,22 +1694,20 @@ function syncAnnoButtons() {
   for (const button of document.querySelectorAll(".anno-btn[data-anno]")) {
     button.classList.toggle("active", button.dataset.anno === state.annoMode);
   }
-  $("annoOverlay").hidden = state.annoMode !== "box" && state.annoMode !== "ink";
+  $("annoOverlay").hidden = state.annoMode !== "box";
+  setAnnoHint();
 }
 
 function enterAnnoMode(mode) {
   if (!state.viewer?.pdf) return toast("先打开一篇论文");
-  state.annoMode = state.annoMode === mode ? "" : mode;
-  if (state.annoMode) {
-    const box = $("pdfPane").getBoundingClientRect();
-    const overlay = $("annoOverlay");
-    overlay.style.left = `${box.left}px`;
-    overlay.style.top = `${box.top}px`;
-    overlay.style.width = `${box.width}px`;
-    overlay.style.height = `${box.height}px`;
-    $("annoHint").textContent = mode === "box" ? "拖框写备注 · Esc 取消" : "手绘标注 · Esc 取消";
-  }
-  syncAnnoButtons();
+  if (mode !== "box") return;
+  const box = $("pdfPane").getBoundingClientRect();
+  const overlay = $("annoOverlay");
+  overlay.style.left = `${box.left}px`;
+  overlay.style.top = `${box.top}px`;
+  overlay.style.width = `${box.width}px`;
+  overlay.style.height = `${box.height}px`;
+  $("annoHint").textContent = "拖框写备注 · Esc 取消";
 }
 
 function bindAnnoOverlay() {
@@ -1778,16 +1774,6 @@ function bindAnnoOverlay() {
       highlightAnnoCard(anno.id);
       // 不阻塞页面：直接聚焦备注输入框
       document.querySelector(`.anno-card[data-id="${anno.id}"] input`)?.focus();
-    } else if (mode === "ink") {
-      const points = [
-        { x: (rect.left - box.left) / scale, y: height - (rect.top - box.top) / scale },
-        { x: (rect.right - box.left) / scale, y: height - (rect.bottom - box.top) / scale }
-      ];
-      const anno = normalizeAnnotation({ kind: "ink", page, points });
-      state.annotations.push(anno);
-      renderAnnotations();
-      refreshAnnoList();
-      await persistAnnotations();
     }
   });
   document.addEventListener("keydown", (event) => {
@@ -1803,7 +1789,7 @@ function refreshAnnoList() {
   const list = $("annoList");
   list.innerHTML = "";
   if (!state.annotations.length) {
-    list.innerHTML = `<div class="empty-hint small"><p>选中文字后点「高亮」或「划线」；点「框注」拖框写备注；「手绘」自由标注。</p></div>`;
+    list.innerHTML = `<div class="empty-hint small"><p>先点上方「高亮」或「划线」，再在页面上选中文字；「框注」拖框写备注。</p></div>`;
     return;
   }
   for (const anno of [...state.annotations].sort((a, b) => a.page - b.page || a.createdAt - b.createdAt)) {
@@ -1868,14 +1854,48 @@ async function exportAnnotated() {
   }
 }
 
+function setAnnoHint() {
+  const hints = {
+    highlight: "高亮：在页面上选中文字即可标注（Esc 退出）",
+    underline: "划线：在页面上选中文字即可标注（Esc 退出）",
+    box: "框注：在页面上拖出方框，写完备注回车保存（Esc 取消）"
+  };
+  const line = $("annoHintLine");
+  line.hidden = !state.annoMode;
+  line.textContent = hints[state.annoMode] || "";
+}
+
 function bindAnno() {
   for (const button of document.querySelectorAll(".anno-btn[data-anno]")) {
     button.addEventListener("click", () => {
       const kind = button.dataset.anno;
-      if (kind === "highlight" || kind === "underline") addTextAnnotation(kind);
-      else enterAnnoMode(kind);
+      if (state.annoMode === kind) {
+        state.annoMode = "";
+        syncAnnoButtons();
+        setAnnoHint();
+        return;
+      }
+      state.annoMode = kind;
+      syncAnnoButtons();
+      setAnnoHint();
+      if (kind === "box" || kind === "ink") enterAnnoMode(kind);
     });
   }
+  // 工具优先：选中文字后立即按当前工具标注
+  $("pages").addEventListener("mouseup", () => {
+    if (state.annoMode !== "highlight" && state.annoMode !== "underline") return;
+    window.setTimeout(() => {
+      if (state.annoMode !== "highlight" && state.annoMode !== "underline") return;
+      addTextAnnotation(state.annoMode);
+    }, 10);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.annoMode) {
+      state.annoMode = "";
+      syncAnnoButtons();
+      setAnnoHint();
+    }
+  });
   $("annoExport").addEventListener("click", exportAnnotated);
   $("cancelVolc").addEventListener("click", () => state.volcAbort?.abort());
   let clearArmed = 0;
@@ -2501,6 +2521,7 @@ async function init() {
       runWord(payload);
     },
     onSelection: (payload) => {
+      if (state.annoMode === "highlight" || state.annoMode === "underline") return;
       if (!payload.text || payload.text.length > 6000) return;
       showToolbar(payload);
     }

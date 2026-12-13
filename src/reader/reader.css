@@ -635,7 +635,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
   pointer-events: none;
   z-index: 2;
 }
-.anno-tools { display: inline-flex; gap: 4px; }
+.anno-toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.anno-hintline {
+  font-size: 12px; color: var(--accent-ink); background: var(--accent-soft);
+  border: 1px solid #b7ddd8; border-radius: 8px; padding: 6px 9px; margin-bottom: 8px;
+}
 .anno-btn { height: 28px; padding: 0 9px; font-size: 12px; }
 .anno-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
 .anno-layer { position: absolute; inset: 0; z-index: 5; pointer-events: none; }

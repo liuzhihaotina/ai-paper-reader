@@ -26,13 +26,6 @@
         <button class="btn" id="cropBtn" hidden title="框选公式/图表区域，发给视觉模型">框选</button>
         <button class="btn" id="paintBtn" hidden title="涂抹文字（含正文），侧边栏显示翻译">涂抹</button>
         <button class="btn" id="cancelVolc" hidden title="停止火山解析">停止解析</button>
-        <div class="anno-tools" id="annoTools" hidden>
-          <button class="btn anno-btn" data-anno="highlight" title="选中文字后点此高亮">高亮</button>
-          <button class="btn anno-btn" data-anno="underline" title="选中文字后点此划线">划线</button>
-          <button class="btn anno-btn" data-anno="box" title="拖框并写备注">框注</button>
-          <button class="btn anno-btn" data-anno="ink" title="手绘">手绘</button>
-          <button class="btn anno-btn" id="annoExport" title="导出带批注的新 PDF">导出</button>
-        </div>
         <button class="btn" id="clearPaint" hidden title="清除涂抹痕迹">清除涂抹</button>
         <div class="page-nav" hidden id="pageNav">
           <button class="icon-btn" id="prevPage" title="上一页">‹</button>
@@ -163,6 +156,13 @@
         </div>
 
         <div class="panel" data-panel="anno">
+          <div class="anno-toolbar" id="annoTools">
+            <button class="btn anno-btn" data-anno="highlight" title="先点此，再选中文字">高亮</button>
+            <button class="btn anno-btn" data-anno="underline" title="先点此，再选中文字">划线</button>
+            <button class="btn anno-btn" data-anno="box" title="点此后在页面上拖框">框注</button>
+            <button class="btn anno-btn" id="annoExport" title="导出带批注的新 PDF">导出</button>
+          </div>
+          <div class="anno-hintline" id="annoHintLine" hidden></div>
           <div class="qa-tools">
             <span class="muted small" id="annoCount">0 条</span>
             <div>

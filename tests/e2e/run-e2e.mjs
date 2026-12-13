@@ -765,6 +765,9 @@ async function main() {
   log("换论文中止在途生成通过");
 
   // 4.25 批注：高亮 + 框注 + 列表 + 持久化 + 导出
+  await page.click('.tab[data-tab="anno"]');
+  await page.click('.anno-btn[data-anno="highlight"]');
+  await page.waitForFunction(() => !document.querySelector("#annoHintLine").hidden, { timeout: 5000 });
   await page.evaluate(() => {
     const spans = [...document.querySelectorAll('.page[data-page="1"] .textLayer span')];
     const a = spans.find((n) => /propose/.test(n.textContent));
@@ -776,8 +779,7 @@ async function main() {
     sel.addRange(r);
     a.closest(".textLayer").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   });
-  await page.click('.anno-btn[data-anno="highlight"]');
-  await page.waitForFunction(() => document.querySelectorAll(".anno-mark.highlight").length >= 1, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll(".anno-mark.highlight").length >= 1, { timeout: 15000 });
   await page.click('.anno-btn[data-anno="box"]');
   const annoPane = await (await page.$("#pdfPane")).boundingBox();
   await page.mouse.move(annoPane.x + 80, annoPane.y + 220);

@@ -37,6 +37,7 @@
 | 上限放开自动探顶 | ✅ | E2E+真机 | maxTokens=0 从 32000 折半探模型上限并记住(modelCaps)；真机 DeepSeek 探到 8192 完整输出 |
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
 | 中文复原(抹字回填/SVG) | ❌ 回退 | | 用户放弃：密集图抹字/对齐达不到可用质量；删除 inpaint/recreate/OCR 服务全链路 |
+| 批注：高亮/划线/框注/手绘 + 导出 | ✅ | 单测+E2E+真机 | 坐标存 PDF 点(缩放无关)；侧车 annotations.json；侧栏列表跳转/备注/AI解释；pdf-lib 导出新 PDF（中文备注不写入 PDF 字体） |
 | 火山内容理解增强解析(选项A) | ✅ | E2E+真机 | files→responses→zip→markdown; 顺序/章节/公式以火山为准+页码回填; 按docId缓存; 真机69页25.4s章节页码正确 |
 | 涂抹命中率(长span/竖排) | ✅ | 单测+真机 | 阈值改 min(45%宽, ~3字宽); 旋转/竖排文字退回几何相交兜底; 真机三处涂抹命中 7/2/2 处 | 光标=同色同透明度同宽圆点(24px, 与笔刷一致); 画布提到模块级+enterPaint 重建修复"松手才见笔迹" | 画笔光标 18px 笔形; 只译涂抹文字+段落仅参考(不扩句防增译); 无汉字自动强制中文重试 | 画笔 SVG 光标替代十字; 只涂缩写/单词时扩到整句再翻译; pure 翻译强制中文（缩写写「中文（English）」不得原样返回英文）| canvas 画圆头笔刷轨迹消除断笔; 命中改"笔刷圆∩字符水平带覆盖≥45%宽"; 细横拖能选中; 真机3处命中译文正确 |
 | 涂抹翻译(拖抹正文→侧边栏纯译文) | ✅ | E2E+真机 | 拖抹有黄色实时笔迹; overlay user-select:none 防提示文字被选中; 支持 .ocr-block 文本; 纯图片区提示改用框选 | paint.js 笔画×文字层span求交(>25%覆盖); 黄色涂抹痕+清除; 真机正文段落译文正确 |
@@ -59,6 +60,17 @@
 | 术语表 / 全文翻译一致性 | ⏳ | | |
 | Zotero / 生词本 Anki 导出 | ⏳ | | CSV 已可手动转 |
 | 桌面应用 / 非 Chrome 形态 | ❌ | | 用户明确排除 |
+
+## 2026-12-12 批注 A′（原生体验 + 侧车存储）
+
+调研结论：pdf.js 4.10 已导出 `AnnotationEditorLayer/AnnotationEditorType`（Apache-2.0），但其 `AnnotationEditorUIManager` 需要 PDFViewer/eventBus/altTextManager 等一整套依赖，接入自定义渲染器成本高；改为自建批注层 + PDF 点坐标存储（等价体验、零重写渲染管线）。
+
+- 数据：`core/annotations.js` 统一 `{id,kind,page,rects|points,color,text,note,createdAt}`，坐标用 PDF 用户坐标（点，原点左下），缩放/滚动无关；`mergeAdjacentRects` 合并同行框。
+- 交互：选中文字 → 高亮/划线；框注拖框（不阻塞：直接聚焦侧栏备注框）；手绘；Esc 取消。
+- 渲染：每页 `.anno-layer` 覆盖层，`pdfToCss` 换算，缩放后重绘。
+- 存储：IndexedDB v4 新增 `annots` store；磁盘模式写 `annotations.json`；沿用 store 门面与知识库镜像。
+- 导出：`core/pdf-export.js` 用 pdf-lib 绘制高亮/下划线/框/手绘，生成**新 PDF**（原文件不动）；pdf-lib 内置字体仅 WinAnsi，中文备注不写入 PDF（仍保留在侧车）。
+- 验证：81 单测 + E2E 双模式（高亮/框注/持久化断言）+ 真机导出 34MB 带批注 PDF 成功。
 
 ## 2026-12-12 整理与缺陷修复（体检批）
 

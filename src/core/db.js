@@ -1,7 +1,7 @@
 /** IndexedDB：论文原文、译文缓存、向量、生词本。 */
 
 const DB_NAME = "ai-paper-reader";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 export const STORES = {
   docs: "docs",
@@ -10,7 +10,8 @@ export const STORES = {
   vocab: "vocab",
   chats: "chats",
   fs: "fs",
-  overviews: "overviews"
+  overviews: "overviews",
+  annots: "annots"
 };
 
 let dbPromise = null;
@@ -44,6 +45,9 @@ export function openDb(factory = globalThis.indexedDB) {
       }
       if (!db.objectStoreNames.contains(STORES.overviews)) {
         db.createObjectStore(STORES.overviews, { keyPath: "docId" });
+      }
+      if (!db.objectStoreNames.contains(STORES.annots)) {
+        db.createObjectStore(STORES.annots, { keyPath: "docId" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -195,6 +199,17 @@ export async function putFsHandle(handle) {
 export async function clearFsHandle() {
   const db = await openDb();
   return tx(db, STORES.fs, "readwrite", (store) => store.delete("root"));
+}
+
+export async function getAnnotations(docId) {
+  const db = await openDb();
+  const row = await tx(db, STORES.annots, "readonly", (store) => store.get(docId));
+  return row?.items || [];
+}
+
+export async function putAnnotations(docId, items) {
+  const db = await openDb();
+  return tx(db, STORES.annots, "readwrite", (store) => store.put({ docId, items, updatedAt: Date.now() }));
 }
 
 export async function getOverviews(docId) {

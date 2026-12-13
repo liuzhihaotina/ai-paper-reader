@@ -42,7 +42,7 @@ class DiskStore {
     const state = {
       meta: null, bytes: null, paragraphs: null,
       cache: { translations: {}, ocr: {}, vectors: {} },
-      qa: [], vocab: [], overviews: {},
+      qa: [], vocab: [], overviews: {}, annots: [],
       dirty: new Set()
     };
     if (dir) {
@@ -54,6 +54,7 @@ class DiskStore {
       if (files["qa.json"]) state.qa = JSON.parse(files["qa.json"]).turns || [];
       if (files["vocab.json"]) state.vocab = JSON.parse(files["vocab.json"]);
       if (files["overviews.json"]) state.overviews = JSON.parse(files["overviews.json"]);
+      if (files["annotations.json"]) state.annots = JSON.parse(files["annotations.json"]);
     }
     this.docs.set(docId, state);
     return state;
@@ -79,7 +80,8 @@ class DiskStore {
       { name: "cache.json", content: JSON.stringify(state.cache) },
       { name: "qa.json", content: JSON.stringify({ turns: state.qa }) },
       { name: "vocab.json", content: JSON.stringify(state.vocab) },
-      { name: "overviews.json", content: JSON.stringify(state.overviews) }
+      { name: "overviews.json", content: JSON.stringify(state.overviews) },
+      { name: "annotations.json", content: JSON.stringify(state.annots || []) }
     ];
     if (state.paragraphs) files.push({ name: "paragraphs.json", content: JSON.stringify(state.paragraphs) });
     if (state.bytes) files.push({ name: "paper.pdf", content: state.bytes, binary: true });
@@ -301,6 +303,17 @@ class DiskStore {
     }
   }
 
+  async getAnnotations(docId) {
+    return (await this.load(docId)).annots || [];
+  }
+
+  async putAnnotations(docId, items) {
+    const state = await this.load(docId);
+    state.annots = items;
+    this.touch(docId, "annotations.json");
+    await this.flush(docId);
+  }
+
   async getOverviews(docId) {
     return (await this.load(docId)).overviews;
   }
@@ -351,6 +364,8 @@ export const addVocab = (item) => pick().addVocab(item);
 export const listVocab = () => pick().listVocab();
 export const removeVocab = (id) => pick().removeVocab(id);
 export const getOverviews = (id) => pick().getOverviews(id);
+export const getAnnotations = (id) => pick().getAnnotations(id);
+export const putAnnotations = (id, items) => pick().putAnnotations(id, items);
 export const putOverview = (id, task, text) => pick().putOverview(id, task, text);
 export const findBySource = (url) => (mode === "disk" && disk?.ready ? disk.findBySource(url) : idbFindBySource(url));
 export const setSource = (docId, url) => (mode === "disk" && disk?.ready ? disk.setSource(docId, url) : Promise.resolve());

@@ -14,6 +14,8 @@ import { hashString } from "../core/text.js";
 import { normalizePdfUrl } from "../core/url.js";
 import { createRichRenderer } from "../core/math.js";
 import { collectPaintedText } from "../core/paint.js";
+import { normalizeAnnotation, clientToPdf, pdfToCss, mergeAdjacentRects, summarize } from "../core/annotations.js";
+import { exportAnnotatedPdf } from "../core/pdf-export.js";
 import { volcParse } from "../core/volc-parse.js";
 import { mergeMarkdownModel } from "../core/md-model.js";
 import { sanitizeSvg, htmlSandboxDoc } from "../core/sanitize.js";
@@ -24,7 +26,7 @@ import { FsSync, indexEntry } from "./fs-sync.js";
 import { cacheKey } from "./translate.js";
 import { getDocument } from "../../vendor/pdfjs/pdf.min.mjs";
 import { getFsHandle } from "../core/db.js";
-import { addVocab, attachDisk, deleteChat, deleteDoc, flushStore, getChat, getDoc, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, findBySource, migrateIdbToDisk, mergeDuplicates, pruneIdb, putChat, setSource, putDoc, putModel, putOverview, putTranslation, removeVocab, setCurrentDoc, setMode, currentMode } from "./store.js";
+import { addVocab, attachDisk, deleteChat, deleteDoc, flushStore, getAnnotations, getChat, getDoc, getOverviews, getTranslation, listDocs, listOcrByDoc, listTranslationsByDoc, listVocab, findBySource, migrateIdbToDisk, mergeDuplicates, pruneIdb, putAnnotations, putChat, setSource, putDoc, putModel, putOverview, putTranslation, removeVocab, setCurrentDoc, setMode, currentMode } from "./store.js";
 
 const $ = (id) => document.getElementById(id);
 const md = window.markdownit({ html: false, linkify: true, breaks: true });
@@ -61,7 +63,9 @@ const state = {
   cropMode: false,
   scopeOptions: [],
   streams: new WeakMap(),
-  controllers: new Set()
+  controllers: new Set(),
+  annotations: [],
+  annoMode: "",
 };
 
 /* ---------------- 基础 UI ---------------- */
@@ -543,6 +547,8 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true, sou
       .map((page) => page.page);
     $("cropBtn").hidden = false;
     $("paintBtn").hidden = false;
+    $("annoTools").hidden = false;
+    restoreAnnotations(state.docId);
     populateScope();
     updateOcrBanner();
     await restoreOcrCache();
@@ -602,6 +608,10 @@ function resetPanels() {
   $("noTextBanner").hidden = true;
   $("cropBtn").hidden = true;
   $("paintBtn").hidden = true;
+  $("annoTools").hidden = true;
+  $("annoOverlay").hidden = true;
+  state.annoMode = "";
+  state.annotations = [];
   clearPaint();
   $("ctxThumb").hidden = true;
   exitCrop();
@@ -1543,6 +1553,328 @@ async function enhanceWithVolc(bytes, model) {
   return merged;
 }
 
+/* ---------------- 批注（高亮/划线/框注/手绘） ---------------- */
+
+const ANNO_KIND_LABEL = { highlight: "高亮", underline: "划线", box: "框注", ink: "手绘" };
+
+function pageMeta(pageNo) {
+  const page = state.model?.pages?.[pageNo - 1];
+  return { height: page?.height || 792, width: page?.width || 612 };
+}
+
+function annoLayer(shell) {
+  let layer = shell.querySelector(".anno-layer");
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.className = "anno-layer";
+    shell.append(layer);
+  }
+  return layer;
+}
+
+function renderAnnotations() {
+  for (const shell of document.querySelectorAll(".page")) {
+    shell.querySelector(".anno-layer")?.remove();
+  }
+  const scale = state.viewer?.scale || 1;
+  for (const anno of state.annotations) {
+    const shell = document.querySelector(`.page[data-page="${anno.page}"]`);
+    if (!shell || shell.querySelector("canvas") === null) continue;
+    const layer = annoLayer(shell);
+    const { height } = pageMeta(anno.page);
+    if (anno.kind === "ink" && anno.points?.length > 1) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "anno-mark ink");
+      svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible";
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", anno.color);
+      path.setAttribute("stroke-width", "2.2");
+      path.setAttribute("stroke-linecap", "round");
+      path.setAttribute("points", anno.points.map((p) => `${p.x * scale},${(height - p.y) * scale}`).join(" "));
+      svg.append(path);
+      svg.dataset.id = anno.id;
+      layer.append(svg);
+      continue;
+    }
+    for (const rect of anno.rects) {
+      const css = pdfToCss(rect, scale, height);
+      const mark = document.createElement("div");
+      mark.className = `anno-mark ${anno.kind}`;
+      mark.dataset.id = anno.id;
+      mark.style.left = `${css.left}px`;
+      mark.style.top = `${css.top}px`;
+      mark.style.width = `${css.width}px`;
+      mark.style.height = `${anno.kind === "underline" ? 2 : Math.max(2, css.height)}px`;
+      if (anno.kind === "highlight") mark.style.background = anno.color;
+      if (anno.kind === "underline") mark.style.background = anno.color;
+      if (anno.kind === "box") mark.style.borderColor = anno.color;
+      mark.title = summarize(anno);
+      mark.addEventListener("click", () => {
+        activateTab("anno");
+        highlightAnnoCard(anno.id);
+      });
+      layer.append(mark);
+    }
+  }
+}
+
+async function persistAnnotations() {
+  if (!state.docId) return;
+  await putAnnotations(state.docId, state.annotations).catch((error) => console.warn("保存批注失败", error));
+  scheduleSync();
+}
+
+async function restoreAnnotations(docId) {
+  const items = await getAnnotations(docId).catch(() => []);
+  if (docId !== state.docId) return;
+  state.annotations = (items || []).map(normalizeAnnotation);
+  renderAnnotations();
+  refreshAnnoList();
+}
+
+function selectedTextRects() {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  const anchor = selection.anchorNode?.parentElement?.closest?.(".page");
+  if (!anchor) return null;
+  const page = Number(anchor.dataset.page);
+  const shell = document.querySelector(`.page[data-page="${page}"]`);
+  const box = shell.getBoundingClientRect();
+  const scale = state.viewer?.scale || 1;
+  const { height } = pageMeta(page);
+  const rects = [...range.getClientRects()]
+    .filter((rect) => rect.width > 1 && rect.height > 1)
+    .map((rect) => clientToPdf(rect, box, scale, height))
+    .map((rect) => ({ x: rect.x, y: rect.y, w: rect.w, h: rect.h }));
+  if (!rects.length) return null;
+  return { page, rects: mergeAdjacentRects(rects), text: selection.toString().trim() };
+}
+
+async function addTextAnnotation(kind) {
+  const picked = selectedTextRects();
+  if (!picked) {
+    toast("先选中文字，再点「高亮」或「划线」");
+    return;
+  }
+  window.getSelection()?.removeAllRanges();
+  const anno = normalizeAnnotation({ kind, page: picked.page, rects: picked.rects, text: picked.text });
+  state.annotations.push(anno);
+  state.annoMode = "";
+  syncAnnoButtons();
+  renderAnnotations();
+  refreshAnnoList();
+  await persistAnnotations();
+  activateTab("anno");
+  highlightAnnoCard(anno.id);
+}
+
+function syncAnnoButtons() {
+  for (const button of document.querySelectorAll(".anno-btn[data-anno]")) {
+    button.classList.toggle("active", button.dataset.anno === state.annoMode);
+  }
+  $("annoOverlay").hidden = state.annoMode !== "box" && state.annoMode !== "ink";
+}
+
+function enterAnnoMode(mode) {
+  if (!state.viewer?.pdf) return toast("先打开一篇论文");
+  state.annoMode = state.annoMode === mode ? "" : mode;
+  if (state.annoMode) {
+    const box = $("pdfPane").getBoundingClientRect();
+    const overlay = $("annoOverlay");
+    overlay.style.left = `${box.left}px`;
+    overlay.style.top = `${box.top}px`;
+    overlay.style.width = `${box.width}px`;
+    overlay.style.height = `${box.height}px`;
+    $("annoHint").textContent = mode === "box" ? "拖框写备注 · Esc 取消" : "手绘标注 · Esc 取消";
+  }
+  syncAnnoButtons();
+}
+
+function bindAnnoOverlay() {
+  const overlay = $("annoOverlay");
+  let start = null;
+  let draft = null;
+  const local = (event) => {
+    const box = overlay.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  };
+  overlay.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    start = { clientX: event.clientX, clientY: event.clientY };
+    draft = document.createElement("div");
+    draft.className = "anno-draft";
+    overlay.append(draft);
+    try { overlay.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+  });
+  overlay.addEventListener("pointermove", (event) => {
+    if (!start || !draft) return;
+    const a = local({ clientX: start.clientX, clientY: start.clientY });
+    const b = local(event);
+    draft.style.left = `${Math.min(a.x, b.x)}px`;
+    draft.style.top = `${Math.min(a.y, b.y)}px`;
+    draft.style.width = `${Math.abs(b.x - a.x)}px`;
+    draft.style.height = `${Math.abs(b.y - a.y)}px`;
+  });
+  overlay.addEventListener("pointerup", async (event) => {
+    if (!start) return;
+    const rect = {
+      left: Math.min(start.clientX, event.clientX),
+      top: Math.min(start.clientY, event.clientY),
+      right: Math.max(start.clientX, event.clientX),
+      bottom: Math.max(start.clientY, event.clientY),
+      width: Math.abs(event.clientX - start.clientX),
+      height: Math.abs(event.clientY - start.clientY)
+    };
+    const mode = state.annoMode;
+    start = null;
+    draft?.remove();
+    draft = null;
+    state.annoMode = "";
+    syncAnnoButtons();
+    if (rect.width < 6 || rect.height < 6) return;
+    const shell = document.elementFromPoint(rect.left + 2, rect.top + 2)?.closest(".page")
+      || [...document.querySelectorAll(".page")].find((node) => {
+        const box = node.getBoundingClientRect();
+        return rect.left >= box.left && rect.top >= box.top && rect.left < box.right;
+      });
+    if (!shell) return;
+    const page = Number(shell.dataset.page);
+    const box = shell.getBoundingClientRect();
+    const scale = state.viewer?.scale || 1;
+    const { height } = pageMeta(page);
+    if (mode === "box") {
+      const pdfRect = clientToPdf(rect, box, scale, height);
+      if (pdfRect.w < 4 || pdfRect.h < 4) return;
+      const anno = normalizeAnnotation({ kind: "box", page, rects: [pdfRect], note: "" });
+      state.annotations.push(anno);
+      renderAnnotations();
+      refreshAnnoList();
+      await persistAnnotations();
+      activateTab("anno");
+      highlightAnnoCard(anno.id);
+      // 不阻塞页面：直接聚焦备注输入框
+      document.querySelector(`.anno-card[data-id="${anno.id}"] input`)?.focus();
+    } else if (mode === "ink") {
+      const points = [
+        { x: (rect.left - box.left) / scale, y: height - (rect.top - box.top) / scale },
+        { x: (rect.right - box.left) / scale, y: height - (rect.bottom - box.top) / scale }
+      ];
+      const anno = normalizeAnnotation({ kind: "ink", page, points });
+      state.annotations.push(anno);
+      renderAnnotations();
+      refreshAnnoList();
+      await persistAnnotations();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.annoMode) {
+      state.annoMode = "";
+      syncAnnoButtons();
+    }
+  });
+}
+
+function refreshAnnoList() {
+  $("annoCount").textContent = `${state.annotations.length} 条`;
+  const list = $("annoList");
+  list.innerHTML = "";
+  if (!state.annotations.length) {
+    list.innerHTML = `<div class="empty-hint small"><p>选中文字后点「高亮」或「划线」；点「框注」拖框写备注；「手绘」自由标注。</p></div>`;
+    return;
+  }
+  for (const anno of [...state.annotations].sort((a, b) => a.page - b.page || a.createdAt - b.createdAt)) {
+    const card = document.createElement("div");
+    card.className = "anno-card";
+    card.dataset.id = anno.id;
+    card.innerHTML = `<div class="anno-head"><span class="anno-kind">${ANNO_KIND_LABEL[anno.kind] || "批注"}</span><span>第 ${anno.page} 页</span></div>
+      ${anno.text ? `<div class="anno-text">${escapeHtml(anno.text.slice(0, 160))}</div>` : ""}
+      <div class="anno-note"><input placeholder="备注…" value="${escapeHtml(anno.note || "")}"></div>
+      <div class="anno-actions">
+        <button class="link-btn" data-act="goto">跳转</button>
+        <button class="link-btn" data-act="explain">AI 解释</button>
+        <button class="link-btn" data-act="delete">删除</button>
+      </div>`;
+    card.querySelector("input").addEventListener("change", async (event) => {
+      anno.note = event.target.value.trim();
+      await persistAnnotations();
+    });
+    card.querySelector('[data-act="goto"]').addEventListener("click", () => {
+      state.viewer.goToPage(anno.page);
+      highlightAnnoCard(anno.id);
+    });
+    card.querySelector('[data-act="explain"]').addEventListener("click", () => {
+      const text = anno.text || anno.note || summarize(anno);
+      runSelection("explain", {
+        kind: "selection", text, page: anno.page, section: "",
+        paragraph: state.viewer.locatePage(anno.page, text.slice(0, 40)).paragraph || text
+      });
+    });
+    card.querySelector('[data-act="delete"]').addEventListener("click", async () => {
+      state.annotations = state.annotations.filter((item) => item.id !== anno.id);
+      renderAnnotations();
+      refreshAnnoList();
+      await persistAnnotations();
+    });
+    list.append(card);
+  }
+}
+
+function highlightAnnoCard(id) {
+  for (const card of document.querySelectorAll(".anno-card")) {
+    card.classList.toggle("active", card.dataset.id === id);
+  }
+  document.querySelector(`.anno-card[data-id="${id}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+async function exportAnnotated() {
+  if (!state.annotations.length) return toast("还没有批注");
+  const bytes = await getDoc(state.docId).then((doc) => doc?.bytes).catch(() => null);
+  if (!bytes) return toast("找不到原文，无法导出");
+  try {
+    const out = await exportAnnotatedPdf(bytes, state.annotations);
+    const blob = new Blob([out], { type: "application/pdf" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${(state.docTitle || "paper").replace(/[\/:*?"<>|]/g, "_")}.annotated.pdf`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+    toast(`已导出带 ${state.annotations.length} 处批注的 PDF`);
+  } catch (error) {
+    toast(`导出失败：${error.message}`);
+  }
+}
+
+function bindAnno() {
+  for (const button of document.querySelectorAll(".anno-btn[data-anno]")) {
+    button.addEventListener("click", () => {
+      const kind = button.dataset.anno;
+      if (kind === "highlight" || kind === "underline") addTextAnnotation(kind);
+      else enterAnnoMode(kind);
+    });
+  }
+  $("annoExport").addEventListener("click", exportAnnotated);
+  let clearArmed = 0;
+  $("annoClear").addEventListener("click", async () => {
+    if (!state.annotations.length) return;
+    // 两步确认，避免阻塞式 confirm
+    if (Date.now() - clearArmed > 3000) {
+      clearArmed = Date.now();
+      $("annoClear").textContent = "确认清空？";
+      setTimeout(() => { $("annoClear").textContent = "清空"; }, 3000);
+      return;
+    }
+    clearArmed = 0;
+    $("annoClear").textContent = "清空";
+    state.annotations = [];
+    renderAnnotations();
+    refreshAnnoList();
+    await persistAnnotations();
+  });
+  bindAnnoOverlay();
+}
+
 /* ---------------- 涂抹翻译 ---------------- */
 
 const PAINT_BRUSH = 12;
@@ -2050,15 +2382,15 @@ function bindPageInput() {
 function bindZoom() {
   $("zoomIn").addEventListener("click", () => {
     const scale = state.viewer?.setScale((state.viewer?.scale || 1) * 1.1);
-    if (scale) $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
+    if (scale) { $("zoomLabel").textContent = `${Math.round(scale * 100)}%`; renderAnnotations(); }
   });
   $("zoomOut").addEventListener("click", () => {
     const scale = state.viewer?.setScale((state.viewer?.scale || 1) / 1.1);
-    if (scale) $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
+    if (scale) { $("zoomLabel").textContent = `${Math.round(scale * 100)}%`; renderAnnotations(); }
   });
   $("zoomLabel").addEventListener("click", () => {
     state.viewer?.reflow();
-    if (state.viewer) $("zoomLabel").textContent = `${Math.round(state.viewer.scale * 100)}%`;
+    if (state.viewer) { $("zoomLabel").textContent = `${Math.round(state.viewer.scale * 100)}%`; renderAnnotations(); }
   });
   $("prevPage").addEventListener("click", () => state.viewer?.goToPage(Math.max(1, state.viewer.currentPage - 1)));
   $("nextPage").addEventListener("click", () => state.viewer?.goToPage((state.viewer.currentPage || 1) + 1));
@@ -2093,6 +2425,7 @@ async function init() {
   bindPageInput();
   bindToc();
   bindStop();
+  bindAnno();
   bindRegen();
   bindPaint();
   bindContinue();

@@ -66,6 +66,7 @@ const state = {
   controllers: new Set(),
   annotations: [],
   annoMode: "",
+  volcAbort: null,
 };
 
 /* ---------------- 基础 UI ---------------- */
@@ -585,6 +586,7 @@ async function openBytes(bytes, { docId = "", fileName = "", persist = true, sou
 
 function resetPanels() {
   abortAllStreams();
+  try { state.volcAbort?.abort(); } catch { /* ignore */ }
   state.qaBusy = false;
   state.translating = false;
   state.cancelTrans = false;
@@ -1463,11 +1465,13 @@ function populateScope() {
   const abstractIndex = sections.findIndex((section) => /^abstract$/i.test(section.title || ""));
   const usable = sections.filter((section, index) => section.title && section.title !== state.model?.title &&
     !(abstractIndex >= 0 && index < abstractIndex && section.page === 1));
-  state.scopeOptions = usable.map((section, index) => ({
-    title: section.title,
-    start: section.page,
-    end: (usable[index + 1]?.page || total + 1) - 1
-  }));
+  // 范围 = 本节起始页 到 下一节起始页-1（标题页码来自 PDF 匹配，最稳）
+  state.scopeOptions = usable.map((section, index) => {
+    const start = section.page || 1;
+    const nextStart = usable[index + 1]?.page;
+    const end = nextStart && nextStart > start ? nextStart - 1 : Math.max(start, start + 0);
+    return { title: section.title, start, end };
+  });
   select.innerHTML = `<option value="all">全文（${total} 页）</option>`;
   state.scopeOptions.forEach((option, index) => {
     const node = document.createElement("option");
@@ -1533,17 +1537,29 @@ async function enhanceWithVolc(bytes, model) {
   let md = await getTranslation(cacheKey).catch(() => "");
   if (!md) {
     try {
+      const controller = new AbortController();
+      state.volcAbort = controller;
+      // 解析可能几十秒到几分钟：给取消按钮，Esc/换论文可中止
+      toast("火山解析中（可点「停止解析」）", 4000);
+      $("cancelVolc").hidden = false;
+      const t0 = performance.now();
       md = await volcParse(bytes, {
+        signal: controller.signal,
         baseUrl: state.settings.volcBaseUrl,
         apiKey: state.settings.volcApiKey,
-        fileName: state.docTitle || "paper.pdf",
+        fileName: state.docTitle || "paper",
         onStatus: (status) => { $("docTitle").textContent = status; }
       });
       await putTranslation(cacheKey, md);
+      console.info("火山解析完成", Math.round(performance.now() - t0), "ms");
     } catch (error) {
       $("docTitle").textContent = state.docTitle;
+      if (error?.name === "AbortError") { toast("已停止火山解析，使用本地解析", 3000); return model; }
       toast(`火山解析失败，回退本地解析：${error.message}`, 4000);
       return model;
+    } finally {
+      $("cancelVolc").hidden = true;
+      state.volcAbort = null;
     }
   }
   const merged = mergeMarkdownModel(model, md);
@@ -1855,6 +1871,7 @@ function bindAnno() {
     });
   }
   $("annoExport").addEventListener("click", exportAnnotated);
+  $("cancelVolc").addEventListener("click", () => state.volcAbort?.abort());
   let clearArmed = 0;
   $("annoClear").addEventListener("click", async () => {
     if (!state.annotations.length) return;

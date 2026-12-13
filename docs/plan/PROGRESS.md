@@ -61,6 +61,18 @@
 | Zotero / 生词本 Anki 导出 | ⏳ | | CSV 已可手动转 |
 | 桌面应用 / 非 Chrome 形态 | ❌ | | 用户明确排除 |
 
+## 2026-12-13 火山解析修复
+
+| 问题 | 根因 | 修法 |
+| --- | --- | --- |
+| 上传 400 `unsupported file type` | 把论文标题当上传文件名（含 `:`、无 `.pdf` 后缀），火山按扩展名判类型 | `safeUploadName` 清洗 + 强制 `.pdf` |
+| 只有第一页内容 | 产物是「每页一个 md」，只取了第一个 | 按序号合并所有 md，去重重复一级标题 |
+| 章节全落 p.1–69 | 多页 md 拼接后无页码；按前缀匹配误配 | 页码用「标题→PDF 标题匹配」为主、段落按字符量比例映射为辅；页眉式重复标题不再切章 |
+| 章节范围虚高/错误 | 用段落页码 min/max 求范围 | 范围 = 本节起始页 → 下一节起始页-1 |
+| 解析 65–200s 无法中止 | 无取消入口 | 顶栏「停止解析」按钮 + AbortController；换论文自动中止 |
+
+验证：84 单测；真机 Kairos 69 页，章节正确（Introduction 4–6、2.1 7–8、2.2 9–11…）。
+
 ## 2026-12-12 批注 A′（原生体验 + 侧车存储）
 
 调研结论：pdf.js 4.10 已导出 `AnnotationEditorLayer/AnnotationEditorType`（Apache-2.0），但其 `AnnotationEditorUIManager` 需要 PDFViewer/eventBus/altTextManager 等一整套依赖，接入自定义渲染器成本高；改为自建批注层 + PDF 点坐标存储（等价体验、零重写渲染管线）。

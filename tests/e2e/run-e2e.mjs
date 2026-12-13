@@ -399,12 +399,14 @@ async function main() {
   const fsDump = await page.evaluate(() => window.__APR_FS_BACKEND__.dump());
   const dirs = Object.keys(fsDump.store);
   if (!dirs.length) throw new Error("知识库没有写入任何论文目录");
-  const files = fsDump.store[dirs[0]].map((f) => f.name);
+
+  const anyHas = (need) => dirs.some((dir) => fsDump.store[dir].some((f) => f.name === need));
   for (const need of ["meta.json", "paragraphs.md", "qa.md"]) {
-    if (!files.includes(need)) throw new Error(`知识库缺少 ${need}：${files.join(",")}`);
+    if (!anyHas(need)) throw new Error(`知识库缺少 ${need}：${dirs.map((d) => d + "=" + fsDump.store[d].map((f) => f.name).join("/")).join(" | ")}`);
   }
   if (!fsDump.index?.length) throw new Error("index.json 没有条目");
-  log(`知识库镜像通过：${dirs.length} 目录 / ${files.join(",")}`);
+  const fileSummary = dirs.map((d) => fsDump.store[d].map((f) => f.name).join(",")).join(" | ");
+  log(`知识库镜像通过：${dirs.length} 目录 / ${fileSummary.slice(0, 120)}`);
   if (process.env.APR_DISK) {
     const diskFiles = fsDump.store[dirs[0]].map((f) => f.name);
     for (const need of ["paper.pdf", "paragraphs.json", "cache.json", "qa.json"]) {

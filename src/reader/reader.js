@@ -1643,6 +1643,15 @@ function renderAnnotations() {
   }
 }
 
+let annoRenderTimer = 0;
+function scheduleAnnoRender() {
+  if (annoRenderTimer) return;
+  annoRenderTimer = window.setTimeout(() => {
+    annoRenderTimer = 0;
+    renderAnnotations();
+  }, 60);
+}
+
 async function persistAnnotations() {
   if (!state.docId) return;
   await putAnnotations(state.docId, state.annotations).catch((error) => console.warn("保存批注失败", error));
@@ -1715,6 +1724,16 @@ function bindAnnoOverlay() {
     overlay.append(draft);
     try { overlay.setPointerCapture(event.pointerId); } catch { /* ignore */ }
   });
+  overlay.addEventListener("wheel", (event) => {
+    // 标注模式下也要能滚轮翻页；Ctrl+滚轮仍是缩放
+    event.preventDefault();
+    if (event.ctrlKey && state.viewer?.pdf) {
+      const scale = state.viewer.setScale(state.viewer.scale * (event.deltaY < 0 ? 1.08 : 1 / 1.08));
+      if (scale) $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
+      return;
+    }
+    $("pdfPane").scrollBy({ top: event.deltaY, left: event.deltaX, behavior: "auto" });
+  }, { passive: false });
   overlay.addEventListener("pointermove", (event) => {
     if (!start || !draft) return;
     const a = local({ clientX: start.clientX, clientY: start.clientY });
@@ -2074,6 +2093,16 @@ function bindPaint() {
     ctx.fill();
   });
 
+  overlay.addEventListener("wheel", (event) => {
+    // 标注模式下也要能滚轮翻页；Ctrl+滚轮仍是缩放
+    event.preventDefault();
+    if (event.ctrlKey && state.viewer?.pdf) {
+      const scale = state.viewer.setScale(state.viewer.scale * (event.deltaY < 0 ? 1.08 : 1 / 1.08));
+      if (scale) $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
+      return;
+    }
+    $("pdfPane").scrollBy({ top: event.deltaY, left: event.deltaX, behavior: "auto" });
+  }, { passive: false });
   overlay.addEventListener("pointermove", (event) => {
     if (!drawing) return;
     const ctx = paintLayer.ctx;
@@ -2562,6 +2591,7 @@ async function init() {
       setPageIndicator(1, model.pages.length);
       $("zoomLabel").textContent = `${Math.round(scale * 100)}%`;
     },
+    onPageRendered: () => scheduleAnnoRender(),
     onPageChange: (page, total) => {
       setPageIndicator(page, total);
       highlightToc(page);

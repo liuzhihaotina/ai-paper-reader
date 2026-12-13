@@ -798,6 +798,12 @@ async function main() {
     return r.height <= 4 && r.width > 48;
   });
   if (!underlineBelow) throw new Error("划线不是细线");
+  // 标注模式下滚轮仍能翻页
+  await page.mouse.move(annoPane.x + 500, annoPane.y + 500);
+  const scrollBefore = await page.$eval("#pdfPane", (n) => n.scrollTop);
+  await page.mouse.wheel({ deltaY: 320 });
+  await page.waitForFunction((before) => document.querySelector("#pdfPane").scrollTop > before + 80, { timeout: 5000 }, scrollBefore);
+  await page.$eval("#pdfPane", (n) => n.scrollTo(0, 0));
   await page.click('.anno-btn[data-anno="box"]');
   await page.mouse.move(annoPane.x + 90, annoPane.y + 340);
   await page.mouse.down();
@@ -808,6 +814,10 @@ async function main() {
   if (!/4 条/.test(annoCount)) throw new Error(`批注数不对：${annoCount}`);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
+  // 重开后直接可见（不用先添一条）
+  await page.evaluate(() => document.querySelector("#pdfPane").scrollTo(0, 0));
+  // 重开后直接可见（不用先添一条）
+  await page.waitForFunction(() => document.querySelectorAll(".anno-mark").length >= 1, { timeout: 20000 });
   const annoPersisted = process.env.APR_DISK
     ? (await page.evaluate(() => window.__APR_FS_BACKEND__.dump())).store &&
       Object.values((await page.evaluate(() => window.__APR_FS_BACKEND__.dump())).store)

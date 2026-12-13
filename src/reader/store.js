@@ -304,10 +304,15 @@ class DiskStore {
   }
 
   async getAnnotations(docId) {
+    // 磁盘句柄权限不跨会话：先用 IndexedDB 镜像秒出批注，避免"打开后看不到"
+    const cached = await idb.getAnnotations(docId).catch(() => []);
+    if (cached?.length) return cached;
     return (await this.load(docId)).annots || [];
   }
 
   async putAnnotations(docId, items) {
+    // 批注体量小，双写：IndexedDB 镜像保证首屏可见，磁盘文件仍是知识库主数据
+    idb.putAnnotations(docId, items).catch(() => {});
     const state = await this.load(docId);
     state.annots = items;
     this.touch(docId, "annotations.json");

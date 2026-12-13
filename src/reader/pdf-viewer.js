@@ -11,7 +11,7 @@ const MAX_SCALE = 3.2;
 const WORD_LIMIT = 4;
 
 export class PdfViewer {
-  constructor({ pane, pagesEl, onModel, onWord, onSelection, onProgress, onPageChange }) {
+  constructor({ pane, pagesEl, onModel, onWord, onSelection, onProgress, onPageChange, onPageRendered }) {
     this.pane = pane;
     this.pagesEl = pagesEl;
     this.onModel = onModel || (() => {});
@@ -19,6 +19,7 @@ export class PdfViewer {
     this.onSelection = onSelection || (() => {});
     this.onProgress = onProgress || (() => {});
     this.onPageChange = onPageChange || (() => {});
+    this.onPageRendered = onPageRendered || (() => {});
 
     this.pdf = null;
     this.model = null;
@@ -169,6 +170,8 @@ export class PdfViewer {
     label.className = "page-no";
     label.textContent = String(pageNo);
     shell.append(label);
+    // 页面渲染完成后通知上层（批注/涂抹等覆盖层依赖 canvas 就绪）
+    this.onPageRendered(pageNo);
   }
 
   /** PDF 链接注解：目录条目、参考文献、DOI 等。内部跳转不离开阅读器。 */

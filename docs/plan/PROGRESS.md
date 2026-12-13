@@ -38,6 +38,8 @@
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
 | 中文复原(抹字回填/SVG) | ❌ 回退 | | 用户放弃：密集图抹字/对齐达不到可用质量；删除 inpaint/recreate/OCR 服务全链路 |
 | 批注引擎立项（官方 PDFViewer 方案） | ✅ | 调研+spike | 见 `docs/plan/ANNOTATION-PROJECT.md`：复用官方 AnnotationEditorLayer，不继续自研打补丁 |
+| 批注重开后立即可见 | ✅ | 真机+E2E | 页面渲染完成回调触发覆盖层重绘；磁盘模式批注双写 IndexedDB 镜像，句柄未授权也能先渲染 |
+| 标注模式滚轮翻页 | ✅ | 真机+E2E | 浮层转发 wheel 到阅读区；Ctrl+滚轮仍缩放 |
 | 批注颜色 + 连续标注 | ✅ | 真机+E2E | 5 色板（黄/绿/蓝/粉/紫）记忆选择；标注后工具保持激活可连续标；新增「选择」按钮回默认模式 |
 | 拖标注时文字被选中（漂移） | ✅ | 真机+E2E | `body.annotating` 禁 `user-select` + 清空选区 + `touch-action:none` |
 | 标注改为浮层拖框（不动原文） | ✅ | E2E+真机 | 高亮/划线/框注统一在浮层拖框；划过即标注，不依赖文字选中；高亮取拖框区域、划线取底边细线；区域内文字仅作为 AI 解释上下文 |
@@ -66,6 +68,12 @@
 | 术语表 / 全文翻译一致性 | ⏳ | | |
 | Zotero / 生词本 Anki 导出 | ⏳ | | CSV 已可手动转 |
 | 桌面应用 / 非 Chrome 形态 | ❌ | | 用户明确排除 |
+
+## 2026-12-13 批注可见性 / 滚轮
+
+- 重开后看不到旧批注：`restoreAnnotations` 早于页面 canvas 渲染，`renderAnnotations` 跳过无 canvas 的页且不再重试 → 新增 `onPageRendered` 回调 + 60ms 去抖重绘
+- 磁盘模式首屏不可见：FS 句柄权限不跨会话，未授权时读不到 `annotations.json` → 批注双写（IndexedDB 镜像 + 磁盘），`getAnnotations` 优先读镜像
+- 标注模式滚轮失效：浮层吃掉 wheel → 转发到 `#pdfPane.scrollBy`；Ctrl+滚轮仍走缩放
 
 ## 2026-12-13 批注颜色 / 连续标注
 

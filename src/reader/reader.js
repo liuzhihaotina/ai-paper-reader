@@ -1625,7 +1625,8 @@ function renderAnnotations() {
       mark.className = `anno-mark ${anno.kind}`;
       mark.dataset.id = anno.id;
       mark.style.left = `${css.left}px`;
-      mark.style.top = `${css.top}px`;
+      // 划线要贴在文字底部（rect 顶 + 高度 - 线宽），不是顶部
+      mark.style.top = anno.kind === "underline" ? `${css.top + Math.max(0, css.height - 2)}px` : `${css.top}px`;
       mark.style.width = `${css.width}px`;
       mark.style.height = `${anno.kind === "underline" ? 2 : Math.max(2, css.height)}px`;
       if (anno.kind === "highlight") mark.style.background = anno.color;

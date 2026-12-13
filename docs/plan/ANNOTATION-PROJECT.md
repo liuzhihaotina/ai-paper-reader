@@ -1,7 +1,7 @@
 # 批注子系统立项书（Annotation Engine）
 
 - 立项日期：2026-12-13
-- 状态：已立项，M0（调研+可行性 spike）完成，待排期 M1
+- 状态：已立项，M0（调研+可行性 spike）完成；M1 在本分支 `feat/anno-official-viewer` 进行
 - 关联版本：0.6.0（自研浮层批注）
 
 ## 1. 背景与问题
@@ -112,7 +112,14 @@ reader.html
 
 回滚：`annoEngine=legacy` 即回到当前自研浮层；数据格式向后兼容。
 
-## 9. 当前动作
+## 9. 分支约定
+
+- `master`：现状（自研浮层批注），保持可发布
+- `feat/anno-official-viewer`：M1/M2 迁移官方 `PDFViewer` + `AnnotationEditorLayer`
+- 分支合并条件：84 单测 + E2E 双模式 + 真机 Kairos 全流程（阅读/涂抹/框选/批注/导出）通过
+- 若迁移失败：`annoEngine=legacy` 回滚，分支归档
+
+## 10. 当前动作
 
 - 已修：拖框时文字被选中（`body.annotating` + `user-select:none` + 清空选区）
 - 已提交调研与本立项书

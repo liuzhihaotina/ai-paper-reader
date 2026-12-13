@@ -764,52 +764,33 @@ async function main() {
   if (/RELATED-INFO|AI 正在|AI 调用/.test(stale)) throw new Error("旧生成串到了新论文");
   log("换论文中止在途生成通过");
 
-  // 4.25 批注：高亮 + 框注 + 列表 + 持久化 + 导出
+  // 4.25 批注：拖框高亮 + 划线 + 框注 + 持久化（不动原文）
   await page.click('.tab[data-tab="anno"]');
   await page.click('.anno-btn[data-anno="highlight"]');
-  await page.waitForFunction(() => !document.querySelector("#annoHintLine").hidden, { timeout: 5000 });
-  await page.evaluate(() => {
-    const spans = [...document.querySelectorAll('.page[data-page="1"] .textLayer span')];
-    const a = spans.find((n) => /propose/.test(n.textContent));
-    const r = document.createRange();
-    r.setStart(a.firstChild, 0);
-    r.setEnd(a.firstChild, a.textContent.length);
-    const sel = getSelection();
-    sel.removeAllRanges();
-    sel.addRange(r);
-    a.closest(".textLayer").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  });
+  const annoPane = await (await page.$("#pdfPane")).boundingBox();
+  await page.mouse.move(annoPane.x + 90, annoPane.y + 250);
+  await page.mouse.down();
+  await page.mouse.move(annoPane.x + 420, annoPane.y + 275, { steps: 8 });
+  await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll(".anno-mark.highlight").length >= 1, { timeout: 15000 });
-  // 划线必须在文字底部，而不是顶部
   await page.click('.anno-btn[data-anno="underline"]');
-  await page.evaluate(() => {
-    const spans = [...document.querySelectorAll('.page[data-page="1"] .textLayer span')];
-    const a = spans.find((n) => /Transformer/.test(n.textContent));
-    const r = document.createRange();
-    r.setStart(a.firstChild, 0);
-    r.setEnd(a.firstChild, a.textContent.length);
-    const sel = getSelection();
-    sel.removeAllRanges();
-    sel.addRange(r);
-    a.closest(".textLayer").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  });
+  await page.mouse.move(annoPane.x + 90, annoPane.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(annoPane.x + 420, annoPane.y + 312, { steps: 6 });
+  await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll(".anno-mark.underline").length >= 1, { timeout: 15000 });
   const underlineBelow = await page.evaluate(() => {
     const mark = document.querySelector(".anno-mark.underline");
-    const shell = mark.closest(".page");
-    const span = [...shell.querySelectorAll(".textLayer span")].find((n) => n.textContent && n.textContent.trim());
-    const m = mark.getBoundingClientRect();
-    const s = span.getBoundingClientRect();
-    return m.top >= s.top + s.height * 0.5;
+    const r = mark.getBoundingClientRect();
+    return r.height <= 4 && r.width > 48;
   });
-  if (!underlineBelow) throw new Error("划线画到文字上方了");
+  if (!underlineBelow) throw new Error("划线不是细线");
   await page.click('.anno-btn[data-anno="box"]');
-  const annoPane = await (await page.$("#pdfPane")).boundingBox();
-  await page.mouse.move(annoPane.x + 80, annoPane.y + 220);
+  await page.mouse.move(annoPane.x + 90, annoPane.y + 340);
   await page.mouse.down();
-  await page.mouse.move(annoPane.x + 260, annoPane.y + 300, { steps: 6 });
+  await page.mouse.move(annoPane.x + 260, annoPane.y + 400, { steps: 6 });
   await page.mouse.up();
-  await page.waitForFunction(() => document.querySelectorAll(".anno-mark.box").length >= 1, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll(".anno-mark.box").length >= 1, { timeout: 15000 });
   const annoCount = await page.$eval("#annoCount", (n) => n.textContent);
   if (!/3 条/.test(annoCount)) throw new Error(`批注数不对：${annoCount}`);
   await page.reload({ waitUntil: "domcontentloaded" });
@@ -824,7 +805,7 @@ async function main() {
         q.onerror = () => rej(q.error);
       }));
   if (!annoPersisted) throw new Error("批注没有持久化");
-  log("批注高亮/框注/持久化通过");
+  log("批注拖框高亮/划线/框注/持久化通过");
 
   // 5. 在线 PDF：reader.html?url=... 直接抓取并打开
   const online = await browser.newPage();

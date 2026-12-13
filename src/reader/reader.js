@@ -1675,40 +1675,23 @@ function selectedTextRects() {
   return { page, rects: mergeAdjacentRects(rects), text: selection.toString().trim() };
 }
 
-async function addTextAnnotation(kind) {
-  const picked = selectedTextRects();
-  if (!picked) {
-    toast("先选中文字，再点「高亮」或「划线」");
-    return;
-  }
-  window.getSelection()?.removeAllRanges();
-  const anno = normalizeAnnotation({ kind, page: picked.page, rects: picked.rects, text: picked.text });
-  state.annotations.push(anno);
-  renderAnnotations();
-  refreshAnnoList();
-  await persistAnnotations();
-  activateTab("anno");
-  highlightAnnoCard(anno.id);
-}
-
 function syncAnnoButtons() {
   for (const button of document.querySelectorAll(".anno-btn[data-anno]")) {
     button.classList.toggle("active", button.dataset.anno === state.annoMode);
   }
-  $("annoOverlay").hidden = state.annoMode !== "box";
+  $("annoOverlay").hidden = !state.annoMode;
   setAnnoHint();
 }
 
 function enterAnnoMode(mode) {
   if (!state.viewer?.pdf) return toast("先打开一篇论文");
-  if (mode !== "box") return;
   const box = $("pdfPane").getBoundingClientRect();
   const overlay = $("annoOverlay");
   overlay.style.left = `${box.left}px`;
   overlay.style.top = `${box.top}px`;
   overlay.style.width = `${box.width}px`;
   overlay.style.height = `${box.height}px`;
-  $("annoHint").textContent = "拖框写备注 · Esc 取消";
+  $("annoHint").textContent = mode === "box" ? "拖框写备注 · Esc 取消" : "拖动标注 · Esc 取消";
 }
 
 function bindAnnoOverlay() {
@@ -1763,6 +1746,37 @@ function bindAnnoOverlay() {
     const box = shell.getBoundingClientRect();
     const scale = state.viewer?.scale || 1;
     const { height } = pageMeta(page);
+    if (mode === "highlight" || mode === "underline") {
+      const pdfRect = clientToPdf(rect, box, scale, height);
+      if (pdfRect.w < 4 || pdfRect.h < 4) return;
+      // 只在页面上取一个几何区域，不动原文；顺手收集区域内文字供 AI 解释
+      const localRect = {
+        x: (rect.left - box.left) / scale,
+        y: height - (rect.bottom - box.top) / scale,
+        w: pdfRect.w,
+        h: pdfRect.h
+      };
+      const spans = [];
+      for (const span of document.querySelectorAll(`.page[data-page="${page}"] .textLayer span`)) {
+        const clientRect = span.getBoundingClientRect();
+        if (clientRect.right < rect.left || clientRect.left > rect.right) continue;
+        if (clientRect.bottom < rect.top || clientRect.top > rect.bottom) continue;
+        if (span.textContent?.trim()) spans.push(span.textContent);
+      }
+      const targetRect = mode === "underline"
+        ? { x: localRect.x, y: localRect.y, w: localRect.w, h: Math.max(1.5, localRect.h * 0.14) }
+        : { x: localRect.x, y: localRect.y, w: localRect.w, h: Math.max(4, localRect.h) };
+      const anno = normalizeAnnotation({
+        kind: mode, page, rects: [targetRect], text: spans.join(" ").slice(0, 1000)
+      });
+      state.annotations.push(anno);
+      renderAnnotations();
+      refreshAnnoList();
+      await persistAnnotations();
+      activateTab("anno");
+      highlightAnnoCard(anno.id);
+      return;
+    }
     if (mode === "box") {
       const pdfRect = clientToPdf(rect, box, scale, height);
       if (pdfRect.w < 4 || pdfRect.h < 4) return;
@@ -1857,9 +1871,9 @@ async function exportAnnotated() {
 
 function setAnnoHint() {
   const hints = {
-    highlight: "高亮：在页面上选中文字即可标注（Esc 退出）",
-    underline: "划线：在页面上选中文字即可标注（Esc 退出）",
-    box: "框注：在页面上拖出方框，写完备注回车保存（Esc 取消）"
+    highlight: "高亮：在页面上拖出区域即可（不动原文，浮层标注）· Esc 退出",
+    underline: "划线：在页面上沿文字底边拖一道即可 · Esc 退出",
+    box: "框注：拖出方框并写备注 · Esc 退出"
   };
   const line = $("annoHintLine");
   line.hidden = !state.annoMode;
@@ -1879,17 +1893,9 @@ function bindAnno() {
       state.annoMode = kind;
       syncAnnoButtons();
       setAnnoHint();
-      if (kind === "box" || kind === "ink") enterAnnoMode(kind);
+      enterAnnoMode(kind);
     });
   }
-  // 工具优先：选中文字后立即按当前工具标注
-  $("pages").addEventListener("mouseup", () => {
-    if (state.annoMode !== "highlight" && state.annoMode !== "underline") return;
-    window.setTimeout(() => {
-      if (state.annoMode !== "highlight" && state.annoMode !== "underline") return;
-      addTextAnnotation(state.annoMode);
-    }, 10);
-  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.annoMode) {
       state.annoMode = "";

@@ -38,6 +38,7 @@
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
 | 中文复原(抹字回填/SVG) | ❌ 回退 | | 用户放弃：密集图抹字/对齐达不到可用质量；删除 inpaint/recreate/OCR 服务全链路 |
 | 批注引擎立项（官方 PDFViewer 方案） | ✅ | 调研+spike | 见 `docs/plan/ANNOTATION-PROJECT.md`：复用官方 AnnotationEditorLayer，不继续自研打补丁 |
+| 问答 422(model 是对象) | ✅ | 单测+真机 | toolLoop 的 model 既当论文模型又当聊天模型覆盖，把论文对象发成 `model`；拆成 paperModel / model，SW 只接受字符串覆盖 |
 | 批注重开后立即可见 | ✅ | 真机+E2E | 页面渲染完成回调触发覆盖层重绘；磁盘模式批注双写 IndexedDB 镜像，句柄未授权也能先渲染 |
 | 标注模式滚轮翻页 | ✅ | 真机+E2E | 浮层转发 wheel 到阅读区；Ctrl+滚轮仍缩放 |
 | 批注颜色 + 连续标注 | ✅ | 真机+E2E | 5 色板（黄/绿/蓝/粉/紫）记忆选择；标注后工具保持激活可连续标；新增「选择」按钮回默认模式 |
@@ -68,6 +69,18 @@
 | 术语表 / 全文翻译一致性 | ⏳ | | |
 | Zotero / 生词本 Anki 导出 | ⏳ | | CSV 已可手动转 |
 | 桌面应用 / 非 Chrome 形态 | ❌ | | 用户明确排除 |
+
+## 2026-12-16 问答 HTTP 422（model: invalid type map）
+
+现象：翻译一段后接着在「问答」追问，报 `HTTP 422 ... model: invalid type: map, expected a string at line 1 column 9`。
+
+根因：`toolLoop({ model: state.model })` 里 `model` 身兼两职——`execTool(read_paper)` 需要的是**论文模型对象**，而 `client.chatRaw({ model })` 又把它当聊天模型覆盖传下去；开启「检索原文」走工具循环时，请求体 `model` 变成 `{title, paragraphs...}` 对象，DeepSeek 反序列化失败。
+
+修复：
+- `tools.js` 拆参：`paperModel` 只给 `execTool`，`model` 只给 `chatRaw`（新增单测 `tests/tools.test.js` 断言聊天 model 不被论文对象覆盖）
+- `reader.js` 两处调用改传 `paperModel: state.model`
+- `service-worker.js` 防御：`message.model` 非字符串一律忽略，回退 `settings.model`
+- 真机 DeepSeek + 「检索原文」勾选追问「什么是自回归」正常返回
 
 ## 2026-12-13 批注可见性 / 滚轮
 

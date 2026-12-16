@@ -100,7 +100,7 @@ async function fetchUrl(raw) {
 }
 
 /** 工具循环：模型要工具就执行并回喂，直到给出最终答案或达上限。 */
-export async function toolLoop({ client, messages, tools, model, retriever, target, signal, maxTokens, maxRounds = 4, onStatus }) {
+export async function toolLoop({ client, messages, tools, model, paperModel, retriever, target, signal, maxTokens, maxRounds = 4, onStatus }) {
   const history = [...messages];
   for (let round = 0; round < maxRounds; round += 1) {
     onStatus?.(round === 0 ? "AI 正在查资料…" : "AI 继续推理…");
@@ -109,7 +109,7 @@ export async function toolLoop({ client, messages, tools, model, retriever, targ
     history.push({ role: "assistant", content: result.text || "", tool_calls: result.toolCalls });
     for (const call of result.toolCalls) {
       onStatus?.(`AI 调用 ${call.function?.name}…`);
-      const output = await execTool(call, { model, retriever });
+      const output = await execTool(call, { model: paperModel, retriever });
       history.push({ role: "tool", tool_call_id: call.id, name: call.function?.name, content: String(output) });
     }
   }

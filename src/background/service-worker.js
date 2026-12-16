@@ -91,7 +91,8 @@ async function runChat(message, controller, port, retried = false) {
       kind: effectiveKind(settings.kind, settings.baseUrl),
       baseUrl: settings.baseUrl,
       apiKey: settings.apiKey,
-      model: message.model || settings.model
+      // 只接受字符串覆盖：调用方误把对象（如论文模型）传进来时回退到设置里的模型名
+      model: (typeof message.model === "string" && message.model.trim()) || settings.model
     };
     if (message.target === "vision") {
       const resolved = await resolveVision(settings, port);

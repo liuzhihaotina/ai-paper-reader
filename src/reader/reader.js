@@ -243,7 +243,7 @@ async function runRich(container, messages, { target, tools, onFinish, baseText 
   try {
     let result = await toolLoop({
       client: state.client, messages, tools,
-      model: state.model, retriever: state.retriever, target, maxTokens,
+      paperModel: state.model, retriever: state.retriever, target, maxTokens,
       signal: controller.signal,
       onStatus: (status) => { container.innerHTML = (baseText ? renderRich(baseText) : "") + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
     });
@@ -262,7 +262,7 @@ async function runRich(container, messages, { target, tools, onFinish, baseText 
       }));
       result = await toolLoop({
         client: state.client, messages: textOnly, tools,
-        model: state.model, retriever: state.retriever, target, maxTokens,
+        paperModel: state.model, retriever: state.retriever, target, maxTokens,
         signal: controller.signal,
         onStatus: (status) => { container.innerHTML = (baseText ? renderRich(baseText) : "") + (status ? `<p class="muted">${escapeHtml(status)}</p>` : ""); }
       });

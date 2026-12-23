@@ -1633,14 +1633,91 @@ function renderAnnotations() {
       if (anno.kind === "highlight") mark.style.background = anno.color;
       if (anno.kind === "underline") mark.style.background = anno.color;
       if (anno.kind === "box") mark.style.borderColor = anno.color;
-      mark.title = summarize(anno);
-      mark.addEventListener("click", () => {
-        activateTab("anno");
-        highlightAnnoCard(anno.id);
-      });
       layer.append(mark);
     }
   }
+}
+
+const ANNO_KIND_TEXT = { highlight: "高亮", underline: "划线", box: "框注", ink: "手绘" };
+
+function annoAtPoint(clientX, clientY) {
+  if (state.annoMode || !state.annotations?.length) return null;
+  const pages = [...document.querySelectorAll(".page")];
+  const shell = pages.find((node) => {
+    const b = node.getBoundingClientRect();
+    return clientX >= b.left && clientX < b.right && clientY >= b.top && clientY < b.bottom;
+  });
+  if (!shell) return null;
+  const page = Number(shell.dataset.page);
+  const box = shell.getBoundingClientRect();
+  const scale = state.viewer?.scale || 1;
+  const { height } = pageMeta(page);
+  const px = (clientX - box.left) / scale;
+  const py = height - (clientY - box.top) / scale;
+  // 小标注（划线/细框）放宽命中范围，方便悬停
+  const pad = 4 / scale;
+  for (const anno of state.annotations) {
+    if (anno.page !== page) continue;
+    for (const r of anno.rects || []) {
+      if (px >= r.x - pad && px <= r.x + r.w + pad && py >= r.y - pad && py <= r.y + r.h + pad) {
+        return { anno, shell };
+      }
+    }
+  }
+  return null;
+}
+
+function annoTipEl() {
+  let tip = document.getElementById("annoTip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.id = "annoTip";
+    tip.className = "anno-tip";
+    tip.hidden = true;
+    document.body.append(tip);
+  }
+  return tip;
+}
+
+function showAnnoTip(anno, x, y) {
+  const tip = annoTipEl();
+  const parts = [`<span class="anno-tip-kind">${ANNO_KIND_TEXT[anno.kind] || "标注"} · 第 ${anno.page} 页</span>`];
+  if (anno.note) parts.push(`<div>${escapeHtml(anno.note)}</div>`);
+  if (anno.text) parts.push(`<div class="anno-tip-sec">${escapeHtml(anno.text)}</div>`);
+  if (!anno.note && !anno.text) parts.push("<div>（无备注）</div>");
+  tip.innerHTML = parts.join("");
+  tip.hidden = false;
+  // 视口边界修正：先量尺寸再定位
+  const rect = tip.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x + 14, window.innerWidth - rect.width - 8));
+  const top = y + 16 + rect.height > window.innerHeight ? Math.max(8, y - rect.height - 12) : y + 16;
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function hideAnnoTip() {
+  const tip = document.getElementById("annoTip");
+  if (tip) tip.hidden = true;
+}
+
+function bindAnnoHover() {
+  const pages = $("pages");
+  pages.addEventListener("mousemove", (event) => {
+    if (state.annoMode) return hideAnnoTip();
+    const hit = annoAtPoint(event.clientX, event.clientY);
+    if (!hit) return hideAnnoTip();
+    showAnnoTip(hit.anno, event.clientX, event.clientY);
+  });
+  pages.addEventListener("mouseleave", hideAnnoTip);
+  $("pdfPane").addEventListener("scroll", hideAnnoTip, { passive: true });
+  pages.addEventListener("click", (event) => {
+    if (state.annoMode) return;
+    if (window.getSelection()?.toString().trim()) return;
+    const hit = annoAtPoint(event.clientX, event.clientY);
+    if (!hit) return;
+    activateTab("anno");
+    highlightAnnoCard(hit.anno.id);
+  });
 }
 
 let annoRenderTimer = 0;
@@ -2555,6 +2632,7 @@ async function init() {
   bindToc();
   bindStop();
   bindAnno();
+  bindAnnoHover();
   bindRegen();
   bindPaint();
   bindContinue();

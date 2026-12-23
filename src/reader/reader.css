@@ -643,11 +643,19 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .anno-btn { height: 28px; padding: 0 9px; font-size: 12px; }
 .anno-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
 .anno-layer { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
-.anno-mark { position: absolute; border-radius: 2px; pointer-events: auto; cursor: pointer; }
+.anno-mark { position: absolute; border-radius: 2px; pointer-events: none; cursor: default; }
 .anno-mark.highlight { mix-blend-mode: multiply; opacity: .38; }
 .anno-mark.underline { height: 2px !important; border-radius: 0; }
 .anno-mark.box { border: 1.5px solid; background: rgba(250, 204, 21, .06); }
 .anno-mark.ink { pointer-events: none; }
+.anno-tip {
+  position: fixed; z-index: 95; max-width: 380px; max-height: 55vh; overflow-y: auto;
+  background: #1f2933; color: #f4f6f8; font-size: 12px; line-height: 1.55;
+  padding: 8px 10px; border-radius: 8px; pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0,0,0,.28); white-space: pre-wrap; word-break: break-word;
+}
+.anno-tip .anno-tip-kind { display: block; font-size: 11px; opacity: .7; margin-bottom: 2px; }
+.anno-tip .anno-tip-sec { margin-top: 4px; }
 .anno-mark.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .anno-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
 .anno-card { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: #fcfcfb; }

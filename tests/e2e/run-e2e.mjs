@@ -810,6 +810,33 @@ async function main() {
   await page.mouse.move(annoPane.x + 260, annoPane.y + 400, { steps: 6 });
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll(".anno-mark.box").length >= 1, { timeout: 15000 });
+  // 框注备注写长文本，验证悬停气泡完整展示
+  const longNote = "这是一条很长的批注备注，用来验证鼠标悬停在标注区域时能够完整展示所有批注文字，而不是像原生 title 那样只显示一部分。".repeat(3);
+  await page.evaluate((note) => {
+    const card = [...document.querySelectorAll(".anno-card")].find((c) => c.textContent.includes("框注"));
+    const input = card.querySelector("input");
+    input.value = note;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, longNote);
+  // 回到默认模式后：标注区域仍可选中文字/双击
+  await page.click('.anno-btn[data-anno="none"]');
+  await page.mouse.move(annoPane.x + 100, annoPane.y + 262);
+  await page.mouse.down();
+  await page.mouse.move(annoPane.x + 320, annoPane.y + 266, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.getSelection().toString().trim().length > 2, { timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  // 悬停高亮区域 → 气泡可见且展示文字
+  await page.mouse.move(annoPane.x + 200, annoPane.y + 262);
+  await page.waitForFunction(() => { const t = document.querySelector("#annoTip"); return t && !t.hidden && t.textContent.trim().length > 0; }, { timeout: 5000 });
+  // 悬停框注 → 气泡包含完整长备注（不截断）
+  await page.mouse.move(annoPane.x + 150, annoPane.y + 370);
+  await page.waitForFunction((note) => {
+    const t = document.querySelector("#annoTip");
+    return t && !t.hidden && t.textContent.includes(note);
+  }, { timeout: 5000 }, longNote);
   const annoCount = await page.$eval("#annoCount", (n) => n.textContent);
   if (!/4 条/.test(annoCount)) throw new Error(`批注数不对：${annoCount}`);
   await page.reload({ waitUntil: "domcontentloaded" });

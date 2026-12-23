@@ -38,6 +38,7 @@
 | 解读/问答工具循环(read_paper/fetch_url) | ✅ | E2E+真机 | 模型自主读全文/抓链接；真机 read_paper 补全截断公式；SW 心跳保活防 MV3 空闲杀 |
 | 中文复原(抹字回填/SVG) | ❌ 回退 | | 用户放弃：密集图抹字/对齐达不到可用质量；删除 inpaint/recreate/OCR 服务全链路 |
 | 批注引擎立项（官方 PDFViewer 方案） | ✅ | 调研+spike | 见 `docs/plan/ANNOTATION-PROJECT.md`：复用官方 AnnotationEditorLayer，不继续自研打补丁 |
+| 批注不挡选词/翻译 + 悬停完整气泡 | ✅ | 真机+E2E | `.anno-mark` 改 `pointer-events:none`；页面级命中检测实现悬停完整气泡（长备注不截断，可滚动）与点击跳卡片 |
 | 问答 422(model 是对象) | ✅ | 单测+真机 | toolLoop 的 model 既当论文模型又当聊天模型覆盖，把论文对象发成 `model`；拆成 paperModel / model，SW 只接受字符串覆盖 |
 | 批注重开后立即可见 | ✅ | 真机+E2E | 页面渲染完成回调触发覆盖层重绘；磁盘模式批注双写 IndexedDB 镜像，句柄未授权也能先渲染 |
 | 标注模式滚轮翻页 | ✅ | 真机+E2E | 浮层转发 wheel 到阅读区；Ctrl+滚轮仍缩放 |
@@ -69,6 +70,16 @@
 | 术语表 / 全文翻译一致性 | ⏳ | | |
 | Zotero / 生词本 Anki 导出 | ⏳ | | CSV 已可手动转 |
 | 桌面应用 / 非 Chrome 形态 | ❌ | | 用户明确排除 |
+
+## 2026-12-16 批注不拦截文字操作 + 悬停完整批注
+
+- 之前 `.anno-mark` 是 `pointer-events:auto`，盖住文字层导致批注区域无法双击取词、无法选中翻译/解读
+- 改为标记层全部 `pointer-events:none`；改由 `pages` 上的 mousemove/click 用 PDF 坐标做命中检测：
+  - 悬停显示自定义气泡 `#annoTip`，展示类别/页码 + **完整备注 + 完整原文**（不截断，超长可滚动，自动避让视口）
+  - 无选区时点击标注区域 → 跳到「批注」页对应卡片
+  - 标注模式下自动隐藏气泡，不干扰拖框
+- 真机：高亮内双击 `steerability` 正常出词义卡（理解页）；悬停显示 191 字完整备注
+- E2E：批注区域可拖选文字、悬停气泡含完整长备注
 
 ## 2026-12-16 问答 HTTP 422（model: invalid type map）
 

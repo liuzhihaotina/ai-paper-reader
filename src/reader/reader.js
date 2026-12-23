@@ -1680,8 +1680,8 @@ function annoTipEl() {
 }
 
 function showAnnoTip(anno, x, y) {
-  // 悬停只展示批注内容本身（完整不截断）；没有备注时才退回展示被标注的原文
-  const content = anno.note || anno.text || "";
+  // 悬停只展示批注文字本身（完整不截断）；没有批注文字的标注不展示气泡（不退回去显示被画的原文）
+  const content = anno.note || "";
   if (!content) return hideAnnoTip();
   const tip = annoTipEl();
   tip.textContent = content;

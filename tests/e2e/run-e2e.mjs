@@ -828,9 +828,11 @@ async function main() {
   await page.waitForFunction(() => window.getSelection().toString().trim().length > 2, { timeout: 5000 });
   await page.keyboard.press("Escape");
   await page.evaluate(() => window.getSelection().removeAllRanges());
-  // 悬停高亮区域 → 气泡可见且展示文字
+  // 悬停没有备注的高亮 → 不展示气泡（不显示被画的原文）
   await page.mouse.move(annoPane.x + 200, annoPane.y + 262);
-  await page.waitForFunction(() => { const t = document.querySelector("#annoTip"); return t && !t.hidden && t.textContent.trim().length > 0; }, { timeout: 5000 });
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+  const noNoteTip = await page.evaluate(() => { const t = document.getElementById("annoTip"); return !!t && !t.hidden; });
+  if (noNoteTip) throw new Error("无批注文字的标注不应展示悬停气泡");
   // 悬停框注 → 气泡包含完整长备注（不截断）
   await page.mouse.move(annoPane.x + 150, annoPane.y + 370);
   await page.waitForFunction((note) => {

@@ -837,6 +837,15 @@ async function main() {
     const t = document.querySelector("#annoTip");
     return t && !t.hidden && t.textContent.includes(note);
   }, { timeout: 5000 }, longNote);
+  // 气泡先展示被画的原文，再展示备注（用户要求：不能只显示备注）
+  const tipOrder = await page.evaluate(() => {
+    const t = document.querySelector("#annoTip");
+    const textEl = t.querySelector(".anno-tip-text");
+    const noteEl = t.querySelector(".anno-tip-note");
+    return { text: textEl?.textContent || "", note: noteEl?.textContent || "", textFirst: !!(textEl && noteEl && (textEl.compareDocumentPosition(noteEl) & Node.DOCUMENT_POSITION_FOLLOWING)) };
+  });
+  if (!tipOrder.text || !tipOrder.note) throw new Error("悬停气泡缺少原文或备注：" + JSON.stringify(tipOrder));
+  if (!tipOrder.textFirst) throw new Error("气泡顺序应为先原文后备注");
   const annoCount = await page.$eval("#annoCount", (n) => n.textContent);
   if (!/4 条/.test(annoCount)) throw new Error(`批注数不对：${annoCount}`);
   await page.reload({ waitUntil: "domcontentloaded" });

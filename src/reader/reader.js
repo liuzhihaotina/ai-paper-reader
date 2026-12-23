@@ -1682,8 +1682,9 @@ function annoTipEl() {
 function showAnnoTip(anno, x, y) {
   const tip = annoTipEl();
   const parts = [`<span class="anno-tip-kind">${ANNO_KIND_TEXT[anno.kind] || "标注"} · 第 ${anno.page} 页</span>`];
-  if (anno.note) parts.push(`<div>${escapeHtml(anno.note)}</div>`);
-  if (anno.text) parts.push(`<div class="anno-tip-sec">${escapeHtml(anno.text)}</div>`);
+  // 先展示被标注（画/划）的原文，再展示备注，避免只看得到备注看不到原文
+  if (anno.text) parts.push(`<div class="anno-tip-text">${escapeHtml(anno.text)}</div>`);
+  if (anno.note) parts.push(`<div class="anno-tip-note"><span class="anno-tip-label">备注</span>${escapeHtml(anno.note)}</div>`);
   if (!anno.note && !anno.text) parts.push("<div>（无备注）</div>");
   tip.innerHTML = parts.join("");
   tip.hidden = false;
@@ -1855,28 +1856,33 @@ function bindAnnoOverlay() {
     const box = shell.getBoundingClientRect();
     const scale = state.viewer?.scale || 1;
     const { height } = pageMeta(page);
+    // 收集拖框区域内的文字：给 AI 解释用，也让悬停气泡展示"被画的文字"
+    const spans = [];
+    const seen = new Set();
+    for (const span of document.querySelectorAll(`.page[data-page="${page}"] .textLayer span`)) {
+      const clientRect = span.getBoundingClientRect();
+      if (clientRect.right < rect.left || clientRect.left > rect.right) continue;
+      if (clientRect.bottom < rect.top || clientRect.top > rect.bottom) continue;
+      const text = span.textContent?.trim();
+      if (!text || seen.has(text)) continue;
+      seen.add(text);
+      spans.push(text);
+    }
+    const areaText = spans.join(" ").replace(/\s+/g, " ").trim().slice(0, 2000);
     if (mode === "highlight" || mode === "underline") {
       const pdfRect = clientToPdf(rect, box, scale, height);
       if (pdfRect.w < 4 || pdfRect.h < 4) return;
-      // 只在页面上取一个几何区域，不动原文；顺手收集区域内文字供 AI 解释
       const localRect = {
         x: (rect.left - box.left) / scale,
         y: height - (rect.bottom - box.top) / scale,
         w: pdfRect.w,
         h: pdfRect.h
       };
-      const spans = [];
-      for (const span of document.querySelectorAll(`.page[data-page="${page}"] .textLayer span`)) {
-        const clientRect = span.getBoundingClientRect();
-        if (clientRect.right < rect.left || clientRect.left > rect.right) continue;
-        if (clientRect.bottom < rect.top || clientRect.top > rect.bottom) continue;
-        if (span.textContent?.trim()) spans.push(span.textContent);
-      }
       const targetRect = mode === "underline"
         ? { x: localRect.x, y: localRect.y, w: localRect.w, h: Math.max(1.5, localRect.h * 0.14) }
         : { x: localRect.x, y: localRect.y, w: localRect.w, h: Math.max(4, localRect.h) };
       const anno = normalizeAnnotation({
-        kind: mode, page, rects: [targetRect], color: state.annoColor, text: spans.join(" ").slice(0, 1000)
+        kind: mode, page, rects: [targetRect], color: state.annoColor, text: areaText
       });
       state.annotations.push(anno);
       renderAnnotations();
@@ -1889,7 +1895,7 @@ function bindAnnoOverlay() {
     if (mode === "box") {
       const pdfRect = clientToPdf(rect, box, scale, height);
       if (pdfRect.w < 4 || pdfRect.h < 4) return;
-      const anno = normalizeAnnotation({ kind: "box", page, rects: [pdfRect], color: state.annoColor, note: "" });
+      const anno = normalizeAnnotation({ kind: "box", page, rects: [pdfRect], color: state.annoColor, text: areaText, note: "" });
       state.annotations.push(anno);
       renderAnnotations();
       refreshAnnoList();

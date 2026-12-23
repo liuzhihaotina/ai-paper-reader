@@ -655,7 +655,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
   box-shadow: 0 8px 24px rgba(0,0,0,.28); white-space: pre-wrap; word-break: break-word;
 }
 .anno-tip .anno-tip-kind { display: block; font-size: 11px; opacity: .7; margin-bottom: 2px; }
-.anno-tip .anno-tip-sec { margin-top: 4px; }
+.anno-tip .anno-tip-text { white-space: pre-wrap; }
+.anno-tip .anno-tip-note { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.18); }
+.anno-tip .anno-tip-label {
+  display: inline-block; font-size: 10px; line-height: 1; padding: 2px 5px; margin-right: 6px;
+  border-radius: 4px; background: rgba(255,255,255,.16); vertical-align: 1px;
+}
 .anno-mark.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .anno-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
 .anno-card { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: #fcfcfb; }

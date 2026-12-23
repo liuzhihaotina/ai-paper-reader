@@ -1680,13 +1680,11 @@ function annoTipEl() {
 }
 
 function showAnnoTip(anno, x, y) {
+  // 悬停只展示批注内容本身（完整不截断）；没有备注时才退回展示被标注的原文
+  const content = anno.note || anno.text || "";
+  if (!content) return hideAnnoTip();
   const tip = annoTipEl();
-  const parts = [`<span class="anno-tip-kind">${ANNO_KIND_TEXT[anno.kind] || "标注"} · 第 ${anno.page} 页</span>`];
-  // 先展示被标注（画/划）的原文，再展示备注，避免只看得到备注看不到原文
-  if (anno.text) parts.push(`<div class="anno-tip-text">${escapeHtml(anno.text)}</div>`);
-  if (anno.note) parts.push(`<div class="anno-tip-note"><span class="anno-tip-label">备注</span>${escapeHtml(anno.note)}</div>`);
-  if (!anno.note && !anno.text) parts.push("<div>（无备注）</div>");
-  tip.innerHTML = parts.join("");
+  tip.textContent = content;
   tip.hidden = false;
   // 视口边界修正：先量尺寸再定位
   const rect = tip.getBoundingClientRect();

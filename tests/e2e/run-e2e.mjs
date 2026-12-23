@@ -837,15 +837,14 @@ async function main() {
     const t = document.querySelector("#annoTip");
     return t && !t.hidden && t.textContent.includes(note);
   }, { timeout: 5000 }, longNote);
-  // 气泡先展示被画的原文，再展示备注（用户要求：不能只显示备注）
-  const tipOrder = await page.evaluate(() => {
+  // 气泡只展示批注内容本身（完整长备注，不夹带原文/标签）
+  const tipContent = await page.evaluate(() => {
     const t = document.querySelector("#annoTip");
-    const textEl = t.querySelector(".anno-tip-text");
-    const noteEl = t.querySelector(".anno-tip-note");
-    return { text: textEl?.textContent || "", note: noteEl?.textContent || "", textFirst: !!(textEl && noteEl && (textEl.compareDocumentPosition(noteEl) & Node.DOCUMENT_POSITION_FOLLOWING)) };
+    return { text: t.textContent, children: t.children.length };
   });
-  if (!tipOrder.text || !tipOrder.note) throw new Error("悬停气泡缺少原文或备注：" + JSON.stringify(tipOrder));
-  if (!tipOrder.textFirst) throw new Error("气泡顺序应为先原文后备注");
+  if (tipContent.text.trim() !== longNote || tipContent.children !== 0) {
+    throw new Error("悬停气泡应只展示完整批注文字：" + JSON.stringify(tipContent).slice(0, 160));
+  }
   const annoCount = await page.$eval("#annoCount", (n) => n.textContent);
   if (!/4 条/.test(annoCount)) throw new Error(`批注数不对：${annoCount}`);
   await page.reload({ waitUntil: "domcontentloaded" });

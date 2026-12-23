@@ -1924,8 +1924,15 @@ function refreshAnnoList() {
     const card = document.createElement("div");
     card.className = "anno-card";
     card.dataset.id = anno.id;
+    const kinds = [["highlight", "高亮"], ["underline", "划线"], ["box", "框注"]];
     card.innerHTML = `<div class="anno-head"><span class="anno-kind">${ANNO_KIND_LABEL[anno.kind] || "批注"}</span><span>第 ${anno.page} 页</span></div>
       ${anno.text ? `<div class="anno-text">${escapeHtml(anno.text.slice(0, 160))}</div>` : ""}
+      <div class="anno-edit">
+        <span class="anno-edit-label">格式</span>
+        ${kinds.map(([k, label]) => `<button class="anno-mini${anno.kind === k ? " active" : ""}" data-akind="${k}">${label}</button>`).join("")}
+        <span class="anno-edit-label">颜色</span>
+        ${ANNOTATION_COLORS.map((c) => `<button class="anno-color anno-color-sm${anno.color === c ? " active" : ""}" data-acolor="${c}" style="--c:${c}" title="颜色 ${c}"></button>`).join("")}
+      </div>
       <div class="anno-note"><input placeholder="备注…" value="${escapeHtml(anno.note || "")}"></div>
       <div class="anno-actions">
         <button class="link-btn" data-act="goto">跳转</button>
@@ -1936,6 +1943,33 @@ function refreshAnnoList() {
       anno.note = event.target.value.trim();
       await persistAnnotations();
     });
+    // 已批注的可重选格式与颜色
+    for (const btn of card.querySelectorAll(".anno-mini[data-akind]")) {
+      btn.addEventListener("click", async () => {
+        const kind = btn.dataset.akind;
+        if (anno.kind === kind) return;
+        // 划线→其它格式时，细线矩形太薄，按一行文字高度补高（贴原底边向上）
+        if (anno.kind === "underline" && kind !== "underline") {
+          anno.rects = anno.rects.map((r) => ({ ...r, h: Math.max(r.h, 12) }));
+        }
+        anno.kind = kind;
+        renderAnnotations();
+        refreshAnnoList();
+        highlightAnnoCard(anno.id);
+        await persistAnnotations();
+      });
+    }
+    for (const btn of card.querySelectorAll(".anno-mini-color, .anno-color-sm")) {
+      btn.addEventListener("click", async () => {
+        const color = btn.dataset.acolor;
+        if (!color || anno.color === color) return;
+        anno.color = color;
+        renderAnnotations();
+        refreshAnnoList();
+        highlightAnnoCard(anno.id);
+        await persistAnnotations();
+      });
+    }
     card.querySelector('[data-act="goto"]').addEventListener("click", () => {
       state.viewer.goToPage(anno.page);
       highlightAnnoCard(anno.id);

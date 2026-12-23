@@ -813,7 +813,7 @@ async function main() {
   // 框注备注写长文本，验证悬停气泡完整展示
   const longNote = "这是一条很长的批注备注，用来验证鼠标悬停在标注区域时能够完整展示所有批注文字，而不是像原生 title 那样只显示一部分。".repeat(3);
   await page.evaluate((note) => {
-    const card = [...document.querySelectorAll(".anno-card")].find((c) => c.textContent.includes("框注"));
+    const card = [...document.querySelectorAll(".anno-card")].find((c) => c.querySelector(".anno-kind")?.textContent === "框注");
     const input = card.querySelector("input");
     input.value = note;
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -847,6 +847,17 @@ async function main() {
   if (tipContent.text.trim() !== longNote || tipContent.children !== 0) {
     throw new Error("悬停气泡应只展示完整批注文字：" + JSON.stringify(tipContent).slice(0, 160));
   }
+  // 已有批注可重选格式与颜色
+  await page.evaluate(() => {
+    const card = [...document.querySelectorAll(".anno-card")].find((c) => c.querySelector("input")?.value === "" && c.querySelector(".anno-kind")?.textContent === "高亮");
+    card.querySelector('.anno-mini[data-akind="underline"]').click();
+  });
+  await page.waitForFunction(() => document.querySelectorAll(".anno-mark.underline").length >= 2, { timeout: 5000 });
+  await page.evaluate(() => {
+    const card = [...document.querySelectorAll(".anno-card")].find((c) => c.querySelector("input")?.value === "" && c.querySelector(".anno-kind")?.textContent === "划线");
+    card.querySelector('.anno-color-sm[data-acolor="#60a5fa"]').click();
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll(".anno-mark.underline")].some((m) => getComputedStyle(m).backgroundColor === "rgb(96, 165, 250)"), { timeout: 5000 });
   const annoCount = await page.$eval("#annoCount", (n) => n.textContent);
   if (!/4 条/.test(annoCount)) throw new Error(`批注数不对：${annoCount}`);
   await page.reload({ waitUntil: "domcontentloaded" });

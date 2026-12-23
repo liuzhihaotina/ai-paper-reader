@@ -661,6 +661,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .anno-head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
 .anno-kind { padding: 1px 6px; border-radius: 20px; background: #eef2f5; color: var(--ink-2); }
 .anno-text { font-size: 12.5px; margin: 6px 0 4px; color: var(--ink); }
+.anno-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 5px 0 3px; }
+.anno-edit-label { font-size: 10.5px; color: var(--muted); margin-right: 1px; }
+.anno-edit-label + .anno-edit-label, .anno-mini + .anno-edit-label { margin-left: 5px; }
+.anno-mini {
+  border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+  border-radius: 5px; font-size: 11px; line-height: 1; padding: 3px 6px; cursor: pointer;
+}
+.anno-mini:hover { border-color: var(--accent); color: var(--accent-ink); }
+.anno-mini.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
+.anno-card .anno-color-sm { width: 13px; height: 13px; border-radius: 50%; border: 2px solid transparent; background: var(--c); padding: 0; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+.anno-card .anno-color-sm.active { border-color: var(--ink, #1f2933); transform: scale(1.15); }
 .anno-note { font-size: 12px; color: var(--ink-2); margin: 4px 0; }
 .anno-note input { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
 .anno-actions { display: flex; gap: 10px; margin-top: 4px; }

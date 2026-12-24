@@ -791,6 +791,11 @@ function runSelection(action, payload) {
     ]);
     $("followupForm").hidden = false;
   }
+  if (action === "followup") {
+    // 选区工具条「追问」：不立即请求，先把文段设为上下文并聚焦追问输入
+    focusFollowup();
+    return;
+  }
   if (!isChatReady(state.settings)) return showModelHint($("understandAnswer"));
   askSelection(action);
 }

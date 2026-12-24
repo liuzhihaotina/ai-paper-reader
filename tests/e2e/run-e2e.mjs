@@ -227,6 +227,33 @@ async function main() {
   await page.click('.tab[data-tab="understand"]');
   log("生词本保存与列表通过");
 
+  // 2.06 选区工具条「追问」：与 解释/大白话 同一栏，点击后聚焦追问框
+  await page.click("#pageInput", { clickCount: 3 });
+  await page.type("#pageInput", "1");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelectorAll('.page[data-page="1"] .textLayer span').length > 10, { timeout: 20000 });
+  await page.evaluate(() => {
+    const spans = [...document.querySelectorAll('.page[data-page="1"] .textLayer span')];
+    const a = spans.find((n) => /attention/.test(n.textContent));
+    const b = spans[Math.min(spans.indexOf(a) + 3, spans.length - 1)];
+    const r = document.createRange();
+    r.setStart(a.firstChild, 0);
+    r.setEnd(b.firstChild, (b.textContent || "").length);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    a.closest(".textLayer").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await page.waitForFunction(() => !document.querySelector("#selToolbar").hidden, { timeout: 10000 });
+  const toolbarFollowup = await page.$eval('#selToolbar button[data-action="followup"]', (n) => n.textContent.trim());
+  if (toolbarFollowup !== "追问") throw new Error("选区工具条缺少追问按钮");
+  await page.click('#selToolbar button[data-action="followup"]');
+  await page.waitForFunction(() => {
+    const active = document.querySelector(".tab.active")?.dataset.tab;
+    return active === "understand" && !document.querySelector("#followupForm").hidden && document.activeElement?.id === "followupInput";
+  }, { timeout: 5000 });
+
+
   // 2.5 页码输入跳转（含越界夹取）
   await page.click("#pageInput", { clickCount: 3 });
   await page.type("#pageInput", "2");

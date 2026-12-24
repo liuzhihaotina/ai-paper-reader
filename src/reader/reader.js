@@ -872,22 +872,28 @@ function bindFollowup() {
     const excerpt = (ctx.kind === "word" ? ctx.sentence : ctx.text) || "";
     const prefix = `关于第 ${ctx.page} 页${ctx.section ? `「${ctx.section}」` : ""}的内容：\n"""\n${excerpt.slice(0, 900)}\n"""`;
     activateTab("qa");
-    askQuestion(question, `${prefix}\n\n${question}`);
+    askQuestion(question, `${prefix}\n\n${question}`, { quote: { text: excerpt.slice(0, 900), page: ctx.page, section: ctx.section || "" } });
   });
 }
 
 /* ---------------- 问答 ---------------- */
 
-function renderQaTurn(question) {
+function quoteHtml(quote) {
+  if (!quote?.text) return "";
+  const meta = `引用 · 第 ${quote.page || "?"} 页${quote.section ? ` · ${escapeHtml(quote.section)}` : ""}`;
+  return `<div class="qa-quote"><div class="qa-quote-head">${meta}</div><div class="qa-quote-text">${escapeHtml(quote.text)}</div></div>`;
+}
+
+function renderQaTurn(question, quote = null) {
   const turn = document.createElement("div");
   turn.className = "qa-turn";
-  turn.innerHTML = `<div class="qa-q">${escapeHtml(question)}</div><div class="qa-a"><div class="answer streaming"></div></div>`;
+  turn.innerHTML = `${quoteHtml(quote)}<div class="qa-q">${escapeHtml(question)}</div><div class="qa-a"><div class="answer streaming"></div></div>`;
   $("qaMessages").append(turn);
   $("qaMessages").scrollTop = $("qaMessages").scrollHeight;
   return turn.querySelector(".answer");
 }
 
-async function askQuestion(question, modelQuestion = question) {
+async function askQuestion(question, modelQuestion = question, { quote = null } = {}) {
   if (!requireModel()) return;
   if (state.qaBusy) {
     toast("上一个问题还在回答中");
@@ -895,7 +901,7 @@ async function askQuestion(question, modelQuestion = question) {
   }
   state.qaBusy = true;
   $("qaMessages").querySelector(".empty-hint")?.remove();
-  const answerEl = renderQaTurn(question);
+  const answerEl = renderQaTurn(question, quote);
   state.qaAnswerEl = answerEl;
   const citations = $("qaCitations");
   citations.hidden = true;
@@ -923,7 +929,7 @@ async function askQuestion(question, modelQuestion = question) {
       history: state.qaHistory
     }), { tools: toolsFor() });
     if (answer) {
-      state.qaHistory.push({ question, answer, chunks });
+      state.qaHistory.push({ question, answer, chunks, quote });
       persistChat();
     }
     $("qaMessages").scrollTop = $("qaMessages").scrollHeight;
@@ -942,6 +948,7 @@ function persistChat() {
   const turns = state.qaHistory.slice(-30).map((turn) => ({
     question: turn.question,
     answer: turn.answer,
+    quote: turn.quote ? { text: turn.quote.text, page: turn.quote.page, section: turn.quote.section || "" } : null,
     chunks: (turn.chunks || []).map((chunk) => ({ page: chunk.page, pageEnd: chunk.pageEnd, section: chunk.section, text: chunk.text }))
   }));
   putChat(state.docId, turns).catch((error) => console.warn("保存问答历史失败", error));
@@ -957,7 +964,7 @@ async function restoreChat(docId) {
   for (const turn of turns) {
     const node = document.createElement("div");
     node.className = "qa-turn";
-    node.innerHTML = `<div class="qa-q">${escapeHtml(turn.question)}${turn.image ? `<img class="qa-thumb" src="${turn.image}" alt="框选图">` : ""}</div><div class="qa-a"><div class="answer">${renderRich(turn.answer || "")}</div></div>`;
+    node.innerHTML = `${quoteHtml(turn.quote)}<div class="qa-q">${escapeHtml(turn.question)}${turn.image ? `<img class="qa-thumb" src="${turn.image}" alt="框选图">` : ""}</div><div class="qa-a"><div class="answer">${renderRich(turn.answer || "")}</div></div>`;
     box.append(node);
   }
   box.scrollTop = box.scrollHeight;

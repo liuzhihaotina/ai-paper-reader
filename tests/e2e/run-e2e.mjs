@@ -197,6 +197,25 @@ async function main() {
   }
   log("双击取词 + 语境 Prompt 通过");
 
+  // 2.05 基于文段追问：问答里要显示被引用的文段
+  await page.click("#followupInput");
+  await page.type("#followupInput", "这个术语为什么重要？");
+  await page.click("#followupForm button[type=submit]");
+  await page.waitForFunction(() => document.querySelectorAll(".qa-turn").length >= 1 && document.querySelector(".qa-quote-text"), { timeout: 30000 });
+  const quoteInfo = await page.evaluate(() => ({
+    text: document.querySelector(".qa-quote-text")?.textContent || "",
+    q: document.querySelector(".qa-q")?.textContent || "",
+    head: document.querySelector(".qa-quote-head")?.textContent || ""
+  }));
+  if (!/attention/i.test(quoteInfo.text) || !/这个术语为什么重要/.test(quoteInfo.q) || !/第 1 页/.test(quoteInfo.head)) {
+    throw new Error(`文段追问未显示引用：${JSON.stringify(quoteInfo)}`);
+  }
+  // 等这一轮回答完成再继续
+  await page.waitForFunction(() => {
+    const a = document.querySelector(".qa-turn:last-child .answer");
+    return a && !a.classList.contains("streaming") && a.textContent.trim().length > 0;
+  }, { timeout: 60000 });
+
   // 2.1 保存生词 → 生词 tab 可见
   await page.evaluate(() => {
     [...document.querySelectorAll("#ctxActions .chip")].find((n) => n.textContent === "保存生词")?.click();
@@ -285,8 +304,10 @@ async function main() {
   await page.goto(`chrome-extension://${extensionId}/src/reader/reader.html?doc=${docId}`, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.querySelectorAll(".qa-turn").length >= 1, { timeout: 60000 });
   await page.waitForFunction(() => document.querySelectorAll(".textLayer span").length > 20, { timeout: 60000 });
-  const restored = await page.$eval(".qa-q", (node) => node.textContent);
-  if (!/attention mechanism/i.test(restored)) throw new Error(`历史恢复不对：${restored}`);
+  const restoredAll = await page.$$eval(".qa-q", (nodes) => nodes.map((node) => node.textContent));
+  if (!restoredAll.some((text) => /attention mechanism/i.test(text))) throw new Error(`历史恢复不对：${restoredAll.join(" | ")}`);
+  const restoredQuote = await page.$eval(".qa-quote-text", (node) => node.textContent).catch(() => "");
+  if (!/attention/i.test(restoredQuote)) throw new Error("重开后引用文段丢失");
   await page.click('.tab[data-tab="qa"]');
   log("问答历史重开恢复通过");
   await page.screenshot({ path: path.join(tmpDir, "e2e-qa.png") });
